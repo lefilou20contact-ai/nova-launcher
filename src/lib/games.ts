@@ -3,6 +3,7 @@ export type Game = {
   title: string;
   executablePath: string;
   workingDirectory?: string;
+  adminLicenseFile?: string;
   version: string;
   installedAt: string;
 };
