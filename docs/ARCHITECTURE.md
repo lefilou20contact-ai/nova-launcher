@@ -16,4 +16,4 @@
 
 ## État du socle
 
-L'interface actuelle enregistre une bibliothèque de démonstration dans le stockage local du WebView. Cette solution permet de valider l'expérience d'ajout ; elle sera remplacée par SQLite côté Rust avant la gestion réelle des installations et du lancement.
+La bibliothèque de l'application Tauri est persistée dans le dossier de données de NOVA (`library.json`) et pilotée par des commandes Rust. Le navigateur conserve un petit mode de prévisualisation local, uniquement pour permettre le développement de l'interface sans lancer Tauri. Le retrait d'un jeu enlève seulement sa référence : NOVA ne supprime jamais les fichiers d'un jeu ajouté manuellement.
