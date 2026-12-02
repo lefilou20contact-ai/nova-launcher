@@ -1,24 +1,6 @@
-export type Game = {
-  id: string;
-  title: string;
-  executablePath: string;
-  workingDirectory?: string;
-  adminLicenseFile?: string;
-  version: string;
-  installedAt: string;
-};
-
-const storageKey = 'nova-library-v1';
-
+import type { Game } from './types';
+const key = 'nova-library-v2';
 export function readLibrary(): Game[] {
-  try {
-    const saved = localStorage.getItem(storageKey);
-    return saved ? JSON.parse(saved) as Game[] : [];
-  } catch {
-    return [];
-  }
+  try { return JSON.parse(localStorage.getItem(key) || '[]') as Game[]; } catch { return []; }
 }
-
-export function saveLibrary(games: Game[]): void {
-  localStorage.setItem(storageKey, JSON.stringify(games));
-}
+export function saveLibrary(items: Game[]) { localStorage.setItem(key, JSON.stringify(items)); }

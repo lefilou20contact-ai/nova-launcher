@@ -1,0 +1,27 @@
+name: Build NOVA Launcher
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux dependencies
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev
+      - name: Install frontend dependencies
+        run: npm install
+      - name: Check and build
+        run: npm run check && npm run build
+      - name: Build Tauri packages
+        run: npm run tauri build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nova-launcher-linux
+          path: src-tauri/target/release/bundle/**/*

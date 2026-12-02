@@ -1,7 +1,5 @@
 {
-  "$schema": "../gen/schemas/desktop-schema.json",
-  "identifier": "default",
-  "description": "Permissions for the NOVA Launcher desktop window.",
-  "windows": ["main"],
-  "permissions": ["core:default"]
+  "$schema":"../gen/schemas/desktop-schema.json",
+  "identifier":"default","description":"Permissions for NOVA desktop window.",
+  "windows":["main"],"permissions":["core:default"]
 }

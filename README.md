@@ -1,22 +1,58 @@
-# NOVA Launcher
+# NOVA Launcher 0.2.0 — MVP
 
-Launcher de jeux indépendant, léger et multiplateforme en préparation.
+Launcher indépendant Tauri 2 + Svelte 5. Conçu pour rester léger sur des machines modestes.
 
-## Démarrage (Linux Mint)
+## Fonctionnalités présentes
+- Bibliothèque locale persistante (ajout manuel, recherche, lancement, retrait sans effacer les fichiers).
+- Catalogue JSON distant configurable.
+- Installation d'archives ZIP depuis une URL HTTPS.
+- Vérification SHA-256 facultative (fortement recommandée).
+- Protection contre les chemins ZIP `../`, limite de téléchargement 1 Gio et extraction 2 Gio.
+- Installation dans le dossier de données NOVA ou dans un dossier choisi.
+- Jeux installés lançables hors ligne.
+- Paramètres de source et stockage.
+- Workflow GitHub Actions pour contrôle TypeScript et paquet Linux `.deb`.
 
+## Linux Mint
 ```bash
-sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+sudo apt update
+sudo apt install -y build-essential curl wget file libssl-dev libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+```
+Installer Node.js 22 LTS et Rust stable, puis :
+```bash
 npm install
+npm run check
 npm run tauri dev
 ```
+Créer le paquet :
+```bash
+npm run tauri build
+```
+Le `.deb` sera dans `src-tauri/target/release/bundle/deb/`.
 
-Prérequis : Node.js LTS et Rust stable. La première commande installe les bibliothèques système requises par Tauri sur Linux Mint.
+## Format du catalogue
+Héberger un fichier JSON en HTTPS :
+```json
+{
+  "games": [{
+    "id": "mon-jeu",
+    "title": "Mon jeu",
+    "version": "1.0.0",
+    "description": "Description du jeu",
+    "downloadUrl": "https://exemple.org/mon-jeu.zip",
+    "sha256": "HASH_SHA256_64_CARACTERES",
+    "executable": "mon-jeu.x86_64",
+    "coverUrl": "https://exemple.org/cover.jpg",
+    "platform": "Linux"
+  }]
+}
+```
+Le ZIP doit contenir le chemin d'exécutable déclaré. N'ajouter au catalogue que des jeux distribués avec autorisation. Le manifeste est une source de confiance : NOVA exécute l'exécutable qu'il déclare.
 
-## Ce qui est déjà disponible
-
-- Socle Tauri v2 + Svelte + TypeScript
-- Interface NOVA responsive
-- Ajout et retrait de jeux dans une bibliothèque locale native
-- Lancement d'un exécutable local vérifié par Rust
-
-Les installations depuis des sources autorisées et les mises à jour nécessitent encore la définition de leurs catalogues et manifestes de distribution.
+## Limites honnêtes de cette version
+- Le catalogue est vide tant qu'une URL de manifeste réelle n'est pas configurée.
+- L'installation gère les archives ZIP avec un exécutable déclaré ; pas les installateurs Windows, stores propriétaires, DRM ou gestionnaires de dépendances.
+- Le panneau Téléchargements n'affiche pas encore de progression en direct.
+- Le bouton installer remplace la version précédente du même identifiant : sauvegarder les données de jeu avant mise à jour.
+- Le workflow GitHub Actions produit un paquet Linux ; Windows/macOS ne sont pas encore configurés.
+- `npm install` génère un `package-lock.json` adapté à la machine et à la version de Node.

@@ -1,190 +1,50 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Component, Path, PathBuf}, process::Command};
+use sha2::{Digest, Sha256};
+use std::{fs, io::{Read, Cursor}, path::{Component, Path, PathBuf}, process::Command};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
+use zip::ZipArchive;
 
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Game {
-  id: Uuid,
-  title: String,
-  executable_path: String,
-  working_directory: Option<String>,
-  admin_license_file: Option<String>,
-  version: String,
-  installed_at: String,
-}
-
+#[serde(rename_all="camelCase")]
+struct Game { id: Uuid, title: String, executable_path: String, working_directory: Option<String>, version: String, installed_at: String, source_url: Option<String>, install_dir: Option<String>, cover_url: Option<String>, description: Option<String> }
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct NewGame {
-  title: String,
-  executable_path: String,
-  working_directory: Option<String>,
-  admin_license_file: Option<String>,
-  version: String,
-}
-
+#[serde(rename_all="camelCase")]
+struct NewGame { title:String, executable_path:String, working_directory:Option<String>, version:String }
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all="camelCase")]
+struct CatalogItem { id:String, title:String, version:String, description:String, download_url:String, sha256:Option<String>, executable:String, cover_url:Option<String>, platform:Option<String> }
 #[derive(Default, Deserialize, Serialize)]
-struct AdminLicense {
-  key: Option<String>,
+#[serde(rename_all="camelCase")]
+struct Settings { catalog_url:String, install_root:String }
+fn data_dir(app:&AppHandle)->Result<PathBuf,String>{let p=app.path().app_data_dir().map_err(|e|e.to_string())?;fs::create_dir_all(&p).map_err(|e|e.to_string())?;Ok(p)}
+fn library_file(app:&AppHandle)->Result<PathBuf,String>{Ok(data_dir(app)?.join("library.json"))}
+fn settings_file(app:&AppHandle)->Result<PathBuf,String>{Ok(data_dir(app)?.join("settings.json"))}
+fn load_games(app:&AppHandle)->Result<Vec<Game>,String>{let p=library_file(app)?;if !p.exists(){return Ok(vec![])};serde_json::from_slice(&fs::read(p).map_err(|e|e.to_string())?).map_err(|e|e.to_string())}
+fn save_games(app:&AppHandle,g:&[Game])->Result<(),String>{let p=library_file(app)?;let tmp=p.with_extension("tmp");fs::write(&tmp,serde_json::to_vec_pretty(g).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;fs::rename(tmp,p).map_err(|e|e.to_string())}
+fn load_settings(app:&AppHandle)->Result<Settings,String>{let p=settings_file(app)?;if !p.exists(){return Ok(Settings::default())}serde_json::from_slice(&fs::read(p).map_err(|e|e.to_string())?).map_err(|e|e.to_string())}
+#[tauri::command] fn get_settings(app:AppHandle)->Result<Settings,String>{load_settings(&app)}
+#[tauri::command] fn save_settings(app:AppHandle,settings:Settings)->Result<(),String>{if !settings.catalog_url.is_empty()&&!settings.catalog_url.starts_with("https://"){return Err("L’URL du catalogue doit utiliser HTTPS.".into())}let p=settings_file(&app)?;fs::write(p,serde_json::to_vec_pretty(&settings).map_err(|e|e.to_string())?).map_err(|e|e.to_string())}
+#[tauri::command] fn list_games(app:AppHandle)->Result<Vec<Game>,String>{load_games(&app)}
+#[tauri::command] fn add_game(app:AppHandle,input:NewGame)->Result<Game,String>{let title=input.title.trim();let exe=PathBuf::from(input.executable_path.trim());if title.is_empty()||!exe.is_file(){return Err("Indique un nom et un exécutable existant.".into())}let cwd=input.working_directory.filter(|s|!s.trim().is_empty());if let Some(ref d)=cwd{if !Path::new(d).is_dir(){return Err("Le dossier de travail n’existe pas.".into())}}let g=Game{id:Uuid::new_v4(),title:title.into(),executable_path:exe.to_string_lossy().into(),working_directory:cwd,version:if input.version.trim().is_empty(){"Non renseignée".into()}else{input.version},installed_at:format!("{:?}",std::time::SystemTime::now()),source_url:None,install_dir:None,cover_url:None,description:None};let mut all=load_games(&app)?;all.push(g.clone());save_games(&app,&all)?;Ok(g)}
+#[tauri::command] fn remove_game(app:AppHandle,id:Uuid)->Result<(),String>{let mut all=load_games(&app)?;let n=all.len();all.retain(|g|g.id!=id);if n==all.len(){return Err("Jeu introuvable.".into())}save_games(&app,&all)}
+#[tauri::command] fn launch_game(app:AppHandle,id:Uuid)->Result<(),String>{let g=load_games(&app)?.into_iter().find(|g|g.id==id).ok_or("Jeu introuvable.")?;let exe=Path::new(&g.executable_path);if !exe.is_file(){return Err("Exécutable introuvable. Le jeu a peut-être été déplacé.".into())}let mut c=Command::new(exe);if let Some(w)=g.working_directory{c.current_dir(w);}else if let Some(p)=exe.parent(){c.current_dir(p);}c.spawn().map_err(|e|format!("Lancement impossible : {e}"))?;Ok(())}
+fn check_https(url:&str)->Result<(),String>{if !url.starts_with("https://"){Err("Seules les URL HTTPS sont acceptées.".into())}else{Ok(())}}
+#[tauri::command] fn fetch_catalog(url:String)->Result<Vec<CatalogItem>,String>{check_https(&url)?;let response=reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(25)).build().map_err(|e|e.to_string())?.get(url).send().map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?;let value:serde_json::Value=response.json().map_err(|e|format!("Catalogue JSON invalide : {e}"))?;let games=value.get("games").cloned().ok_or("Le catalogue doit contenir un tableau 'games'.")?;serde_json::from_value(games).map_err(|e|e.to_string())}
+fn safe_rel(s:&str)->Result<PathBuf,String>{let p=Path::new(s);if p.is_absolute()||p.components().any(|c|!matches!(c,Component::Normal(_)|Component::CurDir)){return Err("Chemin de fichier dangereux détecté dans l’archive.".into())}Ok(p.to_path_buf())}
+#[tauri::command] fn install_game(app:AppHandle,item:CatalogItem)->Result<Game,String>{
+ check_https(&item.download_url)?;if item.id.trim().is_empty()||item.title.trim().is_empty(){return Err("Entrée de catalogue incomplète.".into())}
+ let settings=load_settings(&app)?;let root=if settings.install_root.trim().is_empty(){data_dir(&app)?.join("games")}else{PathBuf::from(settings.install_root)};
+ fs::create_dir_all(&root).map_err(|e|e.to_string())?;let safe_id:String=item.id.chars().map(|c|if c.is_ascii_alphanumeric()||c=='-'||c=='_'{c}else{'_'}).collect();let target=root.join(&safe_id);if target.exists(){fs::remove_dir_all(&target).map_err(|e|format!("Nettoyage de l’ancienne version impossible : {e}"))?}
+ let bytes=reqwest::blocking::Client::builder().timeout(std::time::Duration::from_secs(300)).build().map_err(|e|e.to_string())?.get(&item.download_url).send().map_err(|e|e.to_string())?.error_for_status().map_err(|e|e.to_string())?.bytes().map_err(|e|e.to_string())?;
+ if bytes.len()>1024*1024*1024{return Err("Archive supérieure à 1 Gio refusée.".into())}
+ if let Some(expected)=&item.sha256{let actual=format!("{:x}",Sha256::digest(&bytes));if !actual.eq_ignore_ascii_case(expected){return Err("Échec de vérification SHA-256 : archive différente du manifeste.".into())}}
+ fs::create_dir_all(&target).map_err(|e|e.to_string())?;let mut archive=ZipArchive::new(Cursor::new(bytes)).map_err(|e|format!("Archive ZIP invalide : {e}"))?;
+ let mut total:u64=0;for i in 0..archive.len(){let mut f=archive.by_index(i).map_err(|e|e.to_string())?;let rel=safe_rel(f.name())?;if rel.as_os_str().is_empty(){continue}total=total.saturating_add(f.size());if total>2*1024*1024*1024{return Err("Archive décompressée trop volumineuse (limite 2 Gio).".into())}let out=target.join(rel);if f.is_dir(){fs::create_dir_all(&out).map_err(|e|e.to_string())?}else{if let Some(p)=out.parent(){fs::create_dir_all(p).map_err(|e|e.to_string())?}let mut file=fs::File::create(&out).map_err(|e|e.to_string())?;std::io::copy(&mut f,&mut file).map_err(|e|e.to_string())?;}}
+ let exe_rel=safe_rel(&item.executable)?;let exe=target.join(exe_rel);if !exe.is_file(){return Err("L’exécutable indiqué dans le catalogue est absent de l’archive.".into())}
+ #[cfg(unix)] {use std::os::unix::fs::PermissionsExt;let mut p=fs::metadata(&exe).map_err(|e|e.to_string())?.permissions();p.set_mode(p.mode()|0o755);fs::set_permissions(&exe,p).map_err(|e|e.to_string())?;}
+ let game=Game{id:Uuid::new_v4(),title:item.title,executable_path:exe.to_string_lossy().into(),working_directory:Some(target.to_string_lossy().into()),version:item.version,installed_at:format!("{:?}",std::time::SystemTime::now()),source_url:Some(item.download_url),install_dir:Some(target.to_string_lossy().into()),cover_url:item.cover_url,description:Some(item.description)};
+ let mut all=load_games(&app)?;all.retain(|g|g.install_dir.as_deref()!=game.install_dir.as_deref());all.push(game.clone());save_games(&app,&all)?;Ok(game)
 }
-
-fn library_path(app: &AppHandle) -> Result<PathBuf, String> {
-  let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
-  fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-  Ok(directory.join("library.json"))
-}
-
-fn admin_license_path(app: &AppHandle) -> Result<PathBuf, String> {
-  let directory = app.path().app_data_dir().map_err(|error| error.to_string())?;
-  fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
-  Ok(directory.join("admin-license.json"))
-}
-
-fn load_games(app: &AppHandle) -> Result<Vec<Game>, String> {
-  let path = library_path(app)?;
-  if !path.exists() { return Ok(Vec::new()); }
-  let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
-  serde_json::from_str(&content).map_err(|_| "La bibliothèque locale est illisible.".to_string())
-}
-
-fn save_games(app: &AppHandle, games: &[Game]) -> Result<(), String> {
-  let path = library_path(app)?;
-  let temporary_path = path.with_extension("json.tmp");
-  let payload = serde_json::to_string_pretty(games).map_err(|error| error.to_string())?;
-  fs::write(&temporary_path, payload).map_err(|error| error.to_string())?;
-  fs::rename(temporary_path, path).map_err(|error| error.to_string())
-}
-
-fn load_admin_license(app: &AppHandle) -> Result<AdminLicense, String> {
-  let path = admin_license_path(app)?;
-  if !path.exists() { return Ok(AdminLicense::default()); }
-  let content = fs::read_to_string(path).map_err(|error| error.to_string())?;
-  serde_json::from_str(&content).map_err(|_| "La configuration de licence est illisible.".to_string())
-}
-
-fn save_admin_license(app: &AppHandle, license: &AdminLicense) -> Result<(), String> {
-  let path = admin_license_path(app)?;
-  let payload = serde_json::to_string(license).map_err(|error| error.to_string())?;
-  fs::write(&path, payload).map_err(|error| error.to_string())?;
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o600)).map_err(|error| error.to_string())?;
-  }
-  Ok(())
-}
-
-fn required(value: String, field: &str) -> Result<String, String> {
-  let clean = value.trim().to_owned();
-  if clean.is_empty() { Err(format!("{field} est obligatoire.")) } else { Ok(clean) }
-}
-
-fn valid_relative_path(value: &str) -> bool {
-  let path = Path::new(value);
-  !path.is_absolute() && path.components().all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
-}
-
-fn write_admin_license(app: &AppHandle, game: &Game) -> Result<(), String> {
-  let Some(relative_file) = &game.admin_license_file else { return Ok(()); };
-  if !valid_relative_path(relative_file) {
-    return Err("Le fichier de licence doit être un chemin relatif dans le dossier du jeu.".to_string());
-  }
-  let key = load_admin_license(app)?.key.filter(|key| !key.is_empty())
-    .ok_or_else(|| "Aucune clé administrateur n'est configurée dans NOVA.".to_string())?;
-  let executable = Path::new(&game.executable_path);
-  let base_directory = game.working_directory.as_deref().map(PathBuf::from)
-    .or_else(|| executable.parent().map(PathBuf::from))
-    .ok_or_else(|| "Impossible de déterminer le dossier du jeu.".to_string())?;
-  let destination = base_directory.join(relative_file);
-  if destination.symlink_metadata().map(|metadata| metadata.file_type().is_symlink()).unwrap_or(false) {
-    return Err("Le fichier de licence ne peut pas être un lien symbolique.".to_string());
-  }
-  if let Some(parent) = destination.parent() { fs::create_dir_all(parent).map_err(|error| error.to_string())?; }
-  fs::write(&destination, key.as_bytes()).map_err(|error| format!("Impossible d'écrire le fichier de licence : {error}"))?;
-  #[cfg(unix)]
-  {
-    use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(destination, fs::Permissions::from_mode(0o600)).map_err(|error| error.to_string())?;
-  }
-  Ok(())
-}
-
-#[tauri::command]
-fn list_games(app: AppHandle) -> Result<Vec<Game>, String> { load_games(&app) }
-
-#[tauri::command]
-fn add_game(app: AppHandle, input: NewGame) -> Result<Game, String> {
-  let title = required(input.title, "Le nom du jeu")?;
-  let executable_path = required(input.executable_path, "Le chemin de lancement")?;
-  if !Path::new(&executable_path).is_file() {
-    return Err("Le fichier de lancement indiqué n'existe pas.".to_string());
-  }
-  let working_directory = input.working_directory.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-  if let Some(directory) = &working_directory {
-    if !Path::new(directory).is_dir() { return Err("Le dossier de travail indiqué n'existe pas.".to_string()); }
-  }
-  let admin_license_file = input.admin_license_file.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty());
-  if let Some(file) = &admin_license_file {
-    if !valid_relative_path(file) { return Err("Le fichier de licence doit rester dans le dossier du jeu.".to_string()); }
-  }
-  let version = input.version.trim().to_owned();
-  let game = Game {
-    id: Uuid::new_v4(), title, executable_path, working_directory, admin_license_file,
-    version: if version.is_empty() { "Non renseignée".to_owned() } else { version },
-    installed_at: format!("{:?}", std::time::SystemTime::now()),
-  };
-  let mut games = load_games(&app)?;
-  games.push(game.clone());
-  save_games(&app, &games)?;
-  Ok(game)
-}
-
-#[tauri::command]
-fn admin_license_configured(app: AppHandle) -> Result<bool, String> {
-  Ok(load_admin_license(&app)?.key.is_some_and(|key| !key.is_empty()))
-}
-
-#[tauri::command]
-fn set_admin_license_key(app: AppHandle, key: String) -> Result<(), String> {
-  let key = required(key, "La clé administrateur")?;
-  save_admin_license(&app, &AdminLicense { key: Some(key) })
-}
-
-#[tauri::command]
-fn clear_admin_license_key(app: AppHandle) -> Result<(), String> {
-  save_admin_license(&app, &AdminLicense::default())
-}
-
-#[tauri::command]
-fn remove_game(app: AppHandle, id: Uuid) -> Result<(), String> {
-  let mut games = load_games(&app)?;
-  let count_before = games.len();
-  games.retain(|game| game.id != id);
-  if games.len() == count_before { return Err("Jeu introuvable dans la bibliothèque.".to_string()); }
-  save_games(&app, &games)
-}
-
-#[tauri::command]
-fn launch_game(app: AppHandle, id: Uuid) -> Result<(), String> {
-  let game = load_games(&app)?.into_iter().find(|game| game.id == id)
-    .ok_or_else(|| "Jeu introuvable dans la bibliothèque.".to_string())?;
-  let executable = Path::new(&game.executable_path);
-  if !executable.is_file() { return Err("Le fichier de lancement n'existe plus.".to_string()); }
-  write_admin_license(&app, &game)?;
-  let mut command = Command::new(executable);
-  if let Some(directory) = game.working_directory { command.current_dir(directory); }
-  else if let Some(parent) = executable.parent() { command.current_dir(parent); }
-  command.spawn().map_err(|error| format!("Impossible de lancer le jeu : {error}"))?;
-  Ok(())
-}
-
-fn main() {
-  tauri::Builder::default()
-    .invoke_handler(tauri::generate_handler![list_games, add_game, remove_game, launch_game, admin_license_configured, set_admin_license_key, clear_admin_license_key])
-    .run(tauri::generate_context!())
-    .expect("Impossible de démarrer NOVA Launcher");
-}
+fn main(){tauri::Builder::default().invoke_handler(tauri::generate_handler![get_settings,save_settings,list_games,add_game,remove_game,launch_game,fetch_catalog,install_game]).run(tauri::generate_context!()).expect("Impossible de démarrer NOVA Launcher");}
