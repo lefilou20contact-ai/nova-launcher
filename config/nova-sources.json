@@ -1,0 +1,10 @@
+{
+  "repositories": [
+    "lefilou20contact-ai/plume-launcher",
+    "lefilou20contact-ai/astra-echos"
+  ],
+  "notes": {
+    "plume-launcher": "Doit apparaître dans la bibliothèque.",
+    "astra-echos": "Doit apparaître uniquement dans l'administration."
+  }
+}
