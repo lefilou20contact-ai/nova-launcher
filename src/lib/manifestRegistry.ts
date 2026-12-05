@@ -3,7 +3,11 @@ export type NovaVisibility = 'library' | 'admin';
 
 export type NovaManifest = {
   schemaVersion: number;
-  nova: { enabled: boolean; visibility: NovaVisibility; kind: string };
+  nova: {
+    enabled: boolean;
+    visibility: NovaVisibility;
+    kind: string;
+  };
   id: string;
   name: string;
   description: string;
@@ -20,13 +24,25 @@ export type NovaManifest = {
   autoInstall?: boolean;
 };
 
+export type NovaAsset = {
+  name: string;
+  url: string;
+  size: number;
+};
+
+export type NovaRegistryStatus =
+  | 'ready'
+  | 'no-release'
+  | 'invalid'
+  | 'error';
+
 export type NovaRegistryEntry = {
   manifest: NovaManifest;
   latestVersion: string | null;
   releaseUrl: string | null;
-  assets: Array<{ name: string; url: string; size: number }>;
+  assets: NovaAsset[];
   updateAvailable: boolean | null;
-  status: 'ready' | 'no-release' | 'invalid' | 'error';
+  status: NovaRegistryStatus;
   message?: string;
 };
 
@@ -34,21 +50,44 @@ type GitHubRelease = {
   tag_name?: string;
   html_url?: string;
   assets?: Array<{
-    name: string;
-    browser_download_url: string;
-    size: number;
+    name?: string;
+    browser_download_url?: string;
+    size?: number;
   }>;
 };
 
-const API = 'https://api.github.com';
+type GitHubRepository = {
+  default_branch: string;
+};
 
-function headers(): HeadersInit {
-  return { Accept: 'application/vnd.github+json' };
+const API = 'https://api.github.com';
+const TIMEOUT = 15000;
+
+class GitHubError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number
+  ) {
+    super(message);
+    this.name = 'GitHubError';
+  }
 }
 
 function validRepo(value: unknown): value is string {
-  return typeof value === 'string' &&
-    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value);
+  return (
+    typeof value === 'string' &&
+    /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(value)
+  );
+}
+
+function isSafeHttpsUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+
+  try {
+    return new URL(value).protocol === 'https:';
+  } catch {
+    return false;
+  }
 }
 
 function validateManifest(
@@ -56,63 +95,129 @@ function validateManifest(
   expectedRepo: string
 ): NovaManifest {
   if (!value || typeof value !== 'object') {
-    throw new Error('Manifest JSON invalide.');
+    throw new Error('Le fichier nova-app.json est invalide.');
   }
 
-  const m = value as Partial<NovaManifest>;
+  const manifest = value as Partial<NovaManifest>;
 
-  if (m.schemaVersion !== 1) {
+  if (manifest.schemaVersion !== 1) {
     throw new Error('Version de schéma non prise en charge.');
   }
 
-  if (!m.nova || m.nova.enabled !== true) {
-    throw new Error('Projet non autorisé par NOVA.');
+  if (
+    !manifest.nova ||
+    manifest.nova.enabled !== true
+  ) {
+    throw new Error('Projet désactivé dans le manifeste.');
   }
 
-  if (!['library', 'admin'].includes(String(m.nova.visibility))) {
+  if (
+    manifest.nova.visibility !== 'library' &&
+    manifest.nova.visibility !== 'admin'
+  ) {
     throw new Error('Visibilité invalide.');
   }
 
-  if (!m.id || !/^[a-z0-9][a-z0-9-]*$/.test(m.id)) {
-    throw new Error('Identifiant invalide.');
-  }
-
-  if (!m.name?.trim() || !m.description?.trim()) {
-    throw new Error('Nom ou description manquant.');
+  if (
+    typeof manifest.nova.kind !== 'string' ||
+    !manifest.nova.kind.trim()
+  ) {
+    throw new Error('Type de projet manquant.');
   }
 
   if (
-    !validRepo(m.repository) ||
-    m.repository.toLowerCase() !== expectedRepo.toLowerCase()
+    typeof manifest.id !== 'string' ||
+    !/^[a-z0-9][a-z0-9-]*$/.test(manifest.id)
   ) {
-    throw new Error('Le dépôt déclaré ne correspond pas au dépôt analysé.');
+    throw new Error('Identifiant de projet invalide.');
   }
 
   if (
-    m.releaseApi &&
-    !m.releaseApi.startsWith('https://api.github.com/repos/')
+    typeof manifest.name !== 'string' ||
+    !manifest.name.trim()
   ) {
-    throw new Error('URL de releases non autorisée.');
+    throw new Error('Nom du projet manquant.');
   }
 
-  return m as NovaManifest;
+  if (typeof manifest.description !== 'string') {
+    throw new Error('Description du projet invalide.');
+  }
+
+  if (
+    !validRepo(manifest.repository) ||
+    manifest.repository.toLowerCase() !==
+      expectedRepo.toLowerCase()
+  ) {
+    throw new Error(
+      'Le dépôt déclaré ne correspond pas au dépôt analysé.'
+    );
+  }
+
+  if (
+    manifest.homepage !== undefined &&
+    !isSafeHttpsUrl(manifest.homepage)
+  ) {
+    throw new Error('URL du projet invalide.');
+  }
+
+  if (manifest.releaseApi !== undefined) {
+    const expectedUrl =
+      `${API}/repos/${expectedRepo}/releases/latest`;
+
+    if (manifest.releaseApi !== expectedUrl) {
+      throw new Error(
+        'URL de releases non autorisée pour ce dépôt.'
+      );
+    }
+  }
+
+  return manifest as NovaManifest;
 }
 
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, {
-    headers: headers(),
-    signal: AbortSignal.timeout(15000)
+    headers: {
+      Accept: 'application/vnd.github+json'
+    },
+    signal: AbortSignal.timeout(TIMEOUT)
   });
 
   if (!response.ok) {
-    throw new Error(`GitHub a répondu ${response.status}.`);
+    throw new GitHubError(
+      `GitHub a répondu avec le code ${response.status}.`,
+      response.status
+    );
   }
 
   return await response.json() as T;
 }
 
-function noReleaseEntry(
-  manifest: NovaManifest
+function placeholderManifest(
+  repository: string
+): NovaManifest {
+  const safeId = repository
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '') || 'unknown-project';
+
+  return {
+    schemaVersion: 1,
+    nova: {
+      enabled: false,
+      visibility: 'admin',
+      kind: 'unknown'
+    },
+    id: `error-${safeId}`,
+    name: repository,
+    description: '',
+    repository
+  };
+}
+
+function createEntry(
+  manifest: NovaManifest,
+  status: NovaRegistryStatus,
+  message?: string
 ): NovaRegistryEntry {
   return {
     manifest,
@@ -120,128 +225,197 @@ function noReleaseEntry(
     releaseUrl: null,
     assets: [],
     updateAvailable: null,
-    status: 'no-release',
-    message: 'Manifest valide, mais aucune release GitHub accessible.'
+    status,
+    message
+  };
+}
+
+function createAssetList(
+  assets: GitHubRelease['assets']
+): NovaAsset[] {
+  if (!Array.isArray(assets)) return [];
+
+  return assets
+    .filter(asset =>
+      typeof asset.name === 'string' &&
+      isSafeHttpsUrl(asset.browser_download_url)
+    )
+    .map(asset => ({
+      name: asset.name!,
+      url: asset.browser_download_url!,
+      size:
+        typeof asset.size === 'number' &&
+        Number.isFinite(asset.size)
+          ? asset.size
+          : 0
+    }));
+}
+
+async function scanRepository(
+  repository: string
+): Promise<NovaRegistryEntry> {
+  let manifest: NovaManifest;
+
+  // Étape 1 : vérifier le dépôt.
+  const repo = await getJson<GitHubRepository>(
+    `${API}/repos/${repository}`
+  );
+
+  if (
+    typeof repo.default_branch !== 'string' ||
+    !repo.default_branch
+  ) {
+    return createEntry(
+      placeholderManifest(repository),
+      'error',
+      'Branche principale introuvable.'
+    );
+  }
+
+  // Étape 2 : récupérer le manifeste.
+  const manifestUrl =
+    `https://raw.githubusercontent.com/${repository}/` +
+    `${encodeURIComponent(repo.default_branch)}/nova-app.json`;
+
+  const response = await fetch(manifestUrl, {
+    signal: AbortSignal.timeout(TIMEOUT)
+  });
+
+  if (!response.ok) {
+    return createEntry(
+      placeholderManifest(repository),
+      response.status === 404 ? 'invalid' : 'error',
+      response.status === 404
+        ? 'Fichier nova-app.json introuvable.'
+        : `Impossible de lire le manifeste (${response.status}).`
+    );
+  }
+
+  let rawManifest: unknown;
+
+  try {
+    rawManifest = await response.json();
+    manifest = validateManifest(rawManifest, repository);
+  } catch (error) {
+    return createEntry(
+      placeholderManifest(repository),
+      'invalid',
+      error instanceof Error
+        ? error.message
+        : 'Manifeste invalide.'
+    );
+  }
+
+  // Étape 3 : récupérer la dernière release.
+  const releaseUrl =
+    manifest.releaseApi ||
+    `${API}/repos/${repository}/releases/latest`;
+
+  let release: GitHubRelease;
+
+  try {
+    release = await getJson<GitHubRelease>(releaseUrl);
+  } catch (error) {
+    if (
+      error instanceof GitHubError &&
+      error.status === 404
+    ) {
+      return createEntry(
+        manifest,
+        'no-release',
+        'Projet valide, mais aucune release publiée.'
+      );
+    }
+
+    return createEntry(
+      manifest,
+      'error',
+      error instanceof Error
+        ? error.message
+        : 'Impossible de récupérer les releases.'
+    );
+  }
+
+  if (!release || typeof release !== 'object') {
+    return createEntry(
+      manifest,
+      'no-release',
+      'Aucune release exploitable.'
+    );
+  }
+
+  const safeReleaseUrl = isSafeHttpsUrl(release.html_url)
+    ? release.html_url
+    : null;
+
+  return {
+    manifest,
+    latestVersion:
+      typeof release.tag_name === 'string'
+        ? release.tag_name
+        : null,
+    releaseUrl: safeReleaseUrl,
+    assets: createAssetList(release.assets),
+    updateAvailable: null,
+    status: 'ready'
   };
 }
 
 export async function scanNovaSources(
   repositories: string[]
 ): Promise<NovaRegistryEntry[]> {
-  const unique = [
+  const uniqueRepositories = [
     ...new Set(
       repositories
-        .map(x => x.trim())
+        .map(repository => repository.trim())
         .filter(validRepo)
     )
   ];
 
-  const results = await Promise.all(
-    unique.map(async repository => {
+  return Promise.all(
+    uniqueRepositories.map(async repository => {
       try {
-        const repo = await getJson<{ default_branch: string }>(
-          `${API}/repos/${repository}`
-        );
-
-        const rawUrl =
-          `https://raw.githubusercontent.com/${repository}/` +
-          `${encodeURIComponent(repo.default_branch)}/nova-app.json`;
-
-        const raw = await fetch(rawUrl, {
-          signal: AbortSignal.timeout(15000)
-        });
-
-        if (!raw.ok) {
-          throw new Error(
-            raw.status === 404
-              ? 'Aucun nova-app.json trouvé.'
-              : `Manifest inaccessible (${raw.status}).`
-          );
-        }
-
-        const manifest = validateManifest(
-          await raw.json(),
-          repository
-        );
-
-        const releaseApi =
-          manifest.releaseApi ||
-          `${API}/repos/${repository}/releases/latest`;
-
-        let release: GitHubRelease | null = null;
-
-        try {
-          release = await getJson<GitHubRelease>(releaseApi);
-        } catch {
-          return noReleaseEntry(manifest);
-        }
-
-        // Protection supplémentaire : une réponse JSON null
-        // ne doit jamais provoquer une erreur TypeScript ou runtime.
-        if (!release) {
-          return noReleaseEntry(manifest);
-        }
-
-        const assets = (release.assets || []).map(a => ({
-          name: a.name,
-          url: a.browser_download_url,
-          size: a.size
-        }));
-
-        return {
-          manifest,
-          latestVersion: release.tag_name || null,
-          releaseUrl: release.html_url || null,
-          assets,
-          updateAvailable: null,
-          status: 'ready'
-        } satisfies NovaRegistryEntry;
-
+        return await scanRepository(repository);
       } catch (error) {
-        return {
-          manifest: {
-            schemaVersion: 1,
-            nova: {
-              enabled: false,
-              visibility: 'admin',
-              kind: 'unknown'
-            },
-            id: repository.replace('/', '-').toLowerCase(),
-            name: repository,
-            description: '',
-            repository
-          },
-          latestVersion: null,
-          releaseUrl: null,
-          assets: [],
-          updateAvailable: null,
-          status: 'error',
-          message:
-            error instanceof Error
-              ? error.message
-              : String(error)
-        } satisfies NovaRegistryEntry;
+        return createEntry(
+          placeholderManifest(repository),
+          'error',
+          error instanceof Error
+            ? error.message
+            : 'Erreur inconnue pendant la vérification.'
+        );
       }
     })
   );
-
-  return results;
 }
 
 export function visibleInLibrary(
   entries: NovaRegistryEntry[]
 ): NovaRegistryEntry[] {
-  return entries.filter(
-    e =>
-      e.status === 'ready' &&
-      e.manifest.nova.visibility === 'library'
+  return entries.filter(entry =>
+    entry.status !== 'invalid' &&
+    entry.status !== 'error' &&
+    entry.manifest.nova.enabled &&
+    entry.manifest.nova.visibility === 'library'
   );
 }
 
 export function visibleInAdmin(
   entries: NovaRegistryEntry[]
 ): NovaRegistryEntry[] {
-  return entries.filter(
-    e => e.manifest.nova.visibility === 'admin'
+  return entries.filter(entry =>
+    entry.status !== 'invalid' &&
+    entry.status !== 'error' &&
+    entry.manifest.nova.enabled &&
+    entry.manifest.nova.visibility === 'admin'
+  );
+}
+
+export function registryProblems(
+  entries: NovaRegistryEntry[]
+): NovaRegistryEntry[] {
+  return entries.filter(entry =>
+    entry.status === 'invalid' ||
+    entry.status === 'error'
   );
 }
