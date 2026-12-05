@@ -64,12 +64,10 @@ jobs:
       - name: Construire NOVA Launcher
         run: npm run tauri -- build
 
-      - name: Vérifier les paquets générés
-        run: |
-          find src-tauri/target/release/bundle \
-            -type f \
-            \( -name "*.deb" -o -name "*.AppImage" \) \
-            -print
+      -  name: Vérifier le paquet DEB
+         run: |
+         find src-tauri/target/release/bundle/deb \
+         -type f -name "*.deb" -print -quit | grep .
 
       - name: Publier les fichiers compilés
         uses: actions/upload-artifact@v4
@@ -77,6 +75,5 @@ jobs:
           name: nova-launcher-linux
           path: |
             src-tauri/target/release/bundle/deb/*.deb
-            src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 14

@@ -27,8 +27,7 @@
   "bundle": {
     "active": true,
     "targets": [
-      "deb",
-      "appimage"
+      "deb"
     ],
     "category": "Game",
     "shortDescription": "Bibliothèque et lanceur de jeux",
