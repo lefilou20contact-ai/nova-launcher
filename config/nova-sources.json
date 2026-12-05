@@ -4,7 +4,7 @@
     "lefilou20contact-ai/astra-echos"
   ],
   "notes": {
-    "plume-launcher": "Doit apparaître dans la bibliothèque.",
-    "astra-echos": "Doit apparaître uniquement dans l'administration."
+    "plume-launcher": "Projet destiné à la bibliothèque NOVA.",
+    "astra-echos": "Projet interne destiné à la zone administration."
   }
 }

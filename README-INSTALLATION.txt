@@ -1,26 +1,41 @@
-# NOVA Launcher — paquet d'extension (base de travail)
+# Pack d'améliorations NOVA — raccordement des dépôts GitHub
 
-Ce ZIP est un **paquet d'extension**, pas une copie complète du dépôt. Il ajoute le module TypeScript de lecture/validation des manifestes et la liste des dépôts connus.
+Ce pack complète le dépôt `lefilou20contact-ai/nova-launcher` actuellement consulté.
+Il ajoute un composant Svelte qui utilise le module existant `src/lib/manifestRegistry.ts`.
 
-## Contenu
-- `src/lib/manifestRegistry.ts` : lecture du `nova-app.json`, validation de l'autorisation NOVA, récupération de la dernière release GitHub et de ses assets.
-- `config/nova-sources.json` : Plume Launcher et Astra Echos.
+## Installation
 
-## Installation sur la clé USB
+1. Fais une copie de sauvegarde de ton dossier `nova-launcher`.
+2. Décompresse ce ZIP dans la racine du projet, en conservant les dossiers.
+3. Vérifie que le dépôt contient déjà `src/lib/manifestRegistry.ts`. Ce module est présent dans la version du dépôt consultée le 5 décembre 2026.
+4. Dans `src/App.svelte`, ajoute en haut du fichier :
 
-Depuis le terminal Linux Mint, en adaptant uniquement le chemin si ta clé n'est pas montée au même endroit :
+   `import NovaSourcesPanel from './lib/NovaSourcesPanel.svelte';`
 
-```bash
-cd "/media/alexandre/CLE USB/nova-linux/nova-launcher" &&
-unzip -o ~/Téléchargements/nova-upgrade-pack.zip
-```
+5. Dans le bloc `<main>`, ajoute `<NovaSourcesPanel />` à l'endroit où tu veux afficher les projets connectés, par exemple juste après le `<header>`.
 
-Le ZIP place les fichiers dans `src/lib/` et `config/`.
+6. Lance les vérifications :
 
-## Important : état réel
-Ce module est une brique prête à intégrer, mais il n'est pas encore appelé par `src/App.svelte`. Il ne modifie donc pas encore l'écran de NOVA à lui seul.
-Il ne télécharge ni n'exécute aucun logiciel. Il ne fait que lire les manifestes et les métadonnées publiques des releases.
-Le panneau propriétaire sécurisé, la signature Ed25519, l'installation DEB/AppImage et l'intégration IA ne sont pas inclus dans cette étape. Il serait dangereux de simuler une sécurité administrateur avec un simple mot de passe stocké dans le frontend.
+   ```bash
+   npm install
+   npm run check
+   npm run build
+   ```
 
-## Étape suivante
-Importer `scanNovaSources`, charger `config/nova-sources.json`, puis afficher les résultats dans les vues Bibliothèque et Administration. Faire ensuite les tests TypeScript et GitHub Actions avant de remplacer ton projet.
+## Ce que ce pack ajoute
+
+- Lecture des manifests GitHub via le module `manifestRegistry.ts` déjà présent.
+- Affichage de Plume Launcher dans la section Bibliothèque si son manifeste est valide et si une release existe.
+- Affichage d'Astra Echos dans une section Administration distincte si son manifeste est marqué `visibility: "admin"`.
+- Affichage de la dernière version, du lien de release et des fichiers publiés.
+- Bouton d'actualisation et messages d'état.
+
+## Limites à connaître
+
+- Ce composant affiche les assets GitHub mais ne les installe pas automatiquement.
+- L'installation actuelle du backend NOVA prend en charge les archives ZIP, pas les paquets `.deb` ou `.AppImage`.
+- La section Administration est un filtre d'affichage, pas une authentification sécurisée. Toute personne pouvant modifier le client peut contourner ce filtre.
+- Le nombre d'utilisateurs actuellement connectés n'est pas fourni par GitHub Releases et n'est pas implémenté.
+- Le composant n'a pas été compilé dans cet environnement. Il faut donc exécuter `npm run check` et `npm run build` sur le projet avant de considérer l'amélioration comme validée.
+
+Ne remplace pas `src/App.svelte` par un fichier de ce pack : il est conçu pour être ajouté au projet actuel sans écraser ton interface existante.
