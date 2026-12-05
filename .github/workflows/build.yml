@@ -3,9 +3,13 @@ name: Build NOVA Launcher
 
 on:
   push:
-    branches: [main]
+    branches:
+      - main
+
   pull_request:
-    branches: [main]
+    branches:
+      - main
+
   workflow_dispatch:
 
 permissions:
@@ -17,17 +21,20 @@ jobs:
     runs-on: ubuntu-24.04
 
     steps:
+      # Récupération du projet
       - name: Récupérer le dépôt
         uses: actions/checkout@v4
         with:
           submodules: false
 
+      # Node.js
       - name: Installer Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
 
+      # Rust
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
 
@@ -36,6 +43,7 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
 
+      # Dépendances Linux pour Tauri
       - name: Installer les dépendances Linux
         run: |
           sudo apt-get update
@@ -49,31 +57,37 @@ jobs:
             libssl-dev \
             librsvg2-dev \
             libayatana-appindicator3-dev \
-            patchelf \
-            libfuse2
+            patchelf
 
+      # Dépendances JavaScript
       - name: Installer les dépendances JavaScript
         run: npm ci
 
+      # Vérification Svelte
       - name: Vérifier le frontend
         run: npm run check
 
+      # Compilation frontend
       - name: Compiler le frontend
         run: npm run build
 
+      # Compilation Tauri
       - name: Construire NOVA Launcher
         run: npm run tauri -- build
 
-      -  name: Vérifier le paquet DEB
-         run: |
-         find src-tauri/target/release/bundle/deb \
-         -type f -name "*.deb" -print -quit | grep .
+      # Vérifier que le DEB existe
+      - name: Vérifier le paquet DEB
+        run: |
+          find src-tauri/target/release/bundle/deb \
+            -type f \
+            -name "*.deb" \
+            -print -quit | grep .
 
-      - name: Publier les fichiers compilés
+      # Publier le résultat
+      - name: Publier le paquet DEB
         uses: actions/upload-artifact@v4
         with:
-          name: nova-launcher-linux
-          path: |
-            src-tauri/target/release/bundle/deb/*.deb
+          name: nova-launcher-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 14
