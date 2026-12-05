@@ -1,4 +1,4 @@
-
+```yaml
 name: Build NOVA Launcher
 
 on:
@@ -37,21 +37,46 @@ jobs:
           workspaces: ./src-tauri -> target
 
       - name: Installer les dépendances Linux
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            librsvg2-dev \
+            libayatana-appindicator3-dev \
+            patchelf \
+            libfuse2
 
       - name: Installer les dépendances JavaScript
         run: npm ci
 
-      - name: Vérifier et compiler le frontend
-        run: npm run check && npm run build
+      - name: Vérifier le frontend
+        run: npm run check
 
-      - name: Construire NOVA pour Linux
+      - name: Compiler le frontend
+        run: npm run build
+
+      - name: Construire NOVA Launcher
         run: npm run tauri -- build
+
+      - name: Vérifier les paquets générés
+        run: |
+          find src-tauri/target/release/bundle \
+            -type f \
+            \( -name "*.deb" -o -name "*.AppImage" \) \
+            -print
 
       - name: Publier les fichiers compilés
         uses: actions/upload-artifact@v4
         with:
           name: nova-launcher-linux
-          path: src-tauri/target/release/bundle/**/*
+          path: |
+            src-tauri/target/release/bundle/deb/*.deb
+            src-tauri/target/release/bundle/appimage/*.AppImage
           if-no-files-found: error
           retention-days: 14
