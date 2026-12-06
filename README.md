@@ -11,7 +11,7 @@ Launcher indépendant Tauri 2 + Svelte 5. Conçu pour rester léger sur des mach
 - Installation dans le dossier de données NOVA ou dans un dossier choisi.
 - Jeux installés lançables hors ligne.
 - Paramètres de source et stockage.
-- Workflow GitHub Actions pour contrôle TypeScript et paquet Linux `.deb`.
+- CI/CD GitHub Actions : contrôles Svelte/TypeScript/Rust et installateurs Windows (`.exe`, `.msi`), macOS (`.dmg`), Linux (`.deb`) — voir `docs/CI-CD.md`.
 
 ## Linux Mint
 ```bash
@@ -54,5 +54,5 @@ Le ZIP doit contenir le chemin d'exécutable déclaré. N'ajouter au catalogue q
 - L'installation gère les archives ZIP avec un exécutable déclaré ; pas les installateurs Windows, stores propriétaires, DRM ou gestionnaires de dépendances.
 - Le panneau Téléchargements n'affiche pas encore de progression en direct.
 - Le bouton installer remplace la version précédente du même identifiant : sauvegarder les données de jeu avant mise à jour.
-- Le workflow GitHub Actions produit un paquet Linux ; Windows/macOS ne sont pas encore configurés.
+- Les installateurs publiés par la CI ne sont pas signés (avertissement SmartScreen / Gatekeeper) ; les mises à jour automatiques ne sont pas encore intégrées à l'application.
 - `npm install` génère un `package-lock.json` adapté à la machine et à la version de Node.

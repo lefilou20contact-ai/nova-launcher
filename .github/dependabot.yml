@@ -1,0 +1,14 @@
+# Garde les actions GitHub à jour (les versions majeures évoluent vite).
+# Les dépendances npm et Cargo ne sont volontairement pas gérées ici :
+# la crate `tauri`, @tauri-apps/api et @tauri-apps/cli doivent monter ensemble.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directories:
+      - "/"
+      - "/.github/actions/*"
+    schedule:
+      interval: monthly
+    groups:
+      github-actions:
+        patterns: ["*"]

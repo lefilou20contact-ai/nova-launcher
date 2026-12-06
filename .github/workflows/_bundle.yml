@@ -1,0 +1,170 @@
+# Workflow réutilisable : empaquette NOVA Launcher sur chaque système.
+#
+# Appelé par ci.yml (push sur main) et release.yml (tag vX.Y.Z).
+# Prérequis : l'appelant a déjà publié l'artefact "frontend-dist" (frontend compilé
+# UNE seule fois). Ici, Tauri n'exécute donc plus `beforeBuildCommand`
+# (neutralisé par src-tauri/tauri.ci*.conf.json) : pas de recompilation du frontend.
+#
+# Sorties (artefacts, un par système) : nova-launcher-<label>
+#   linux-amd64 : .deb
+#   windows-x64 : -setup.exe (NSIS) + .msi (WiX)
+#   macos-arm64 : .dmg (Apple Silicon)
+#   macos-x64   : .dmg (Intel, compilé en croisé sur un runner arm64)
+
+name: Bundle
+
+on:
+  workflow_call:
+    inputs:
+      updater:
+        description: Produire aussi les signatures de mise à jour Tauri (Windows/macOS).
+        type: boolean
+        default: false
+      retention-days:
+        description: Durée de conservation des artefacts.
+        type: number
+        default: 14
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY:
+        required: false
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  bundle:
+    name: Bundle ${{ matrix.label }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false # Tous les systèmes sont compilés pour voir toutes les erreurs d'un coup.
+      matrix:
+        include:
+          - { label: linux-amd64, runner: ubuntu-24.04, kind: linux, triple: "", bundles: "deb" }
+          - { label: windows-x64, runner: windows-latest, kind: windows, triple: "", bundles: "nsis,msi" }
+          - { label: macos-arm64, runner: macos-latest, kind: macos, triple: aarch64-apple-darwin, bundles: "app,dmg" }
+          - { label: macos-x64, runner: macos-latest, kind: macos, triple: x86_64-apple-darwin, bundles: "app,dmg" }
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances système Linux
+        if: matrix.kind == 'linux'
+        uses: ./.github/actions/linux-deps
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.triple }}
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: bundle-${{ matrix.label }}
+          # Seuls main et les tags écrivent le cache : les PR et branches ne le polluent pas.
+          save-if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+
+      - name: Installer les dépendances JavaScript (CLI Tauri)
+        run: npm ci --no-audit --no-fund
+
+      - name: Récupérer le frontend compilé
+        uses: actions/download-artifact@v8
+        with:
+          name: frontend-dist
+          path: dist
+
+      - name: Vérifier le frontend récupéré
+        shell: bash
+        run: |
+          if [[ ! -f dist/index.html ]]; then
+            echo "::error title=Frontend manquant::dist/index.html est absent, l'artefact frontend-dist est invalide."
+            exit 1
+          fi
+
+      - name: Vérifier la clé de signature des mises à jour
+        if: inputs.updater && matrix.kind != 'linux'
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [[ -z "$KEY" ]]; then
+            echo "::error title=Secret manquant::NOVA_UPDATER_ENABLED=true mais le secret TAURI_SIGNING_PRIVATE_KEY est vide ou non transmis."
+            exit 1
+          fi
+
+      - name: Compiler et empaqueter (Tauri)
+        shell: bash
+        env:
+          CI: "true"
+          TRIPLE: ${{ matrix.triple }}
+          BUNDLES: ${{ matrix.bundles }}
+          USE_UPDATER: ${{ inputs.updater && matrix.kind != 'linux' }}
+          # Secrets lus uniquement par Tauri ; jamais affichés (masqués par GitHub, aucun `echo`, pas de `set -x`).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          config=src-tauri/tauri.ci.conf.json
+          if [[ "$USE_UPDATER" == "true" ]]; then
+            config=src-tauri/tauri.ci-updater.conf.json
+          fi
+          args=(build --bundles "$BUNDLES" --config "$config")
+          if [[ -n "$TRIPLE" ]]; then
+            args+=(--target "$TRIPLE")
+          fi
+          # `--locked` : le build échoue si Cargo.lock n'est pas à jour.
+          npm run tauri -- "${args[@]}" -- --locked 2>&1 | tee tauri-build.log
+
+      - name: Rassembler et renommer les artefacts
+        shell: bash
+        env:
+          LABEL: ${{ matrix.label }}
+          KIND: ${{ matrix.kind }}
+          TRIPLE: ${{ matrix.triple }}
+          USE_UPDATER: ${{ inputs.updater && matrix.kind != 'linux' }}
+        run: |
+          version=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json','utf8')).version")
+          if [[ -n "$TRIPLE" ]]; then
+            bundle_dir="src-tauri/target/${TRIPLE}/release/bundle"
+          else
+            bundle_dir="src-tauri/target/release/bundle"
+          fi
+          bash scripts/collect-artifacts.sh "$bundle_dir" release-out "$version" "$LABEL" "$KIND" "$USE_UPDATER"
+
+      - name: Publier l'artefact ${{ matrix.label }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: nova-launcher-${{ matrix.label }}
+          path: release-out/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.retention-days }}
+          compression-level: 0 # Les installateurs sont déjà compressés.
+
+      - name: Résumé de l'échec
+        if: failure()
+        shell: bash
+        env:
+          LABEL: ${{ matrix.label }}
+        run: |
+          {
+            echo "### ❌ Échec du bundle ${LABEL}"
+            echo
+            echo "Dernières lignes du journal Tauri :"
+            echo
+            echo '```'
+            tail -n 80 tauri-build.log 2>/dev/null || echo "(aucun journal : l'échec est survenu avant la compilation)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

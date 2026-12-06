@@ -1,74 +1,269 @@
+# Publication d'une version de NOVA Launcher.
+#
+# Déclencheur : push d'un tag vX.Y.Z (ex. v0.2.1).
+# Le tag doit correspondre EXACTEMENT à la version déclarée dans package.json,
+# package-lock.json, Cargo.toml, Cargo.lock et tauri.conf.json (le workflow ne modifie
+# aucun fichier : il refuse un tag incohérent).
+#
+# Étapes : contrôle + frontend -> bundles (Linux/Windows/macOS) -> release GitHub
+#          avec SHA256SUMS.txt -> (optionnel) latest.json + GitHub Pages.
+#
+# Mises à jour automatiques (optionnel, désactivé par défaut) :
+#   variable de dépôt NOVA_UPDATER_ENABLED=true
+#   secrets TAURI_SIGNING_PRIVATE_KEY (+ TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
 
-name: Release NOVA Launcher
+name: Release
 
 on:
   push:
     tags:
-      - "v*"
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
 
 jobs:
-  release:
-    name: Construire et publier (${{ matrix.platform }})
-    strategy:
-      fail-fast: false
-      matrix:
-        platform: [ubuntu-24.04, windows-latest, macos-latest]
-
-    runs-on: ${{ matrix.platform }}
-
+  frontend:
+    name: Contrôles et frontend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - name: Récupérer le dépôt
-        uses: actions/checkout@v4
-        with:
-          submodules: false
+        uses: actions/checkout@v7
 
       - name: Installer Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
 
-      - name: Installer Rust
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Mettre en cache Rust
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: ./src-tauri -> target
-
-      - name: Installer les dépendances Linux
-        if: matrix.platform == 'ubuntu-24.04'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev librsvg2-dev libayatana-appindicator3-dev patchelf
-
-      - name: Vérifier et appliquer la version du tag
-        shell: bash
-        run: |
-          VERSION="${GITHUB_REF_NAME#v}"
-          if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "Tag invalide : utilise v1.2.3 (exemple : v0.2.1)"
-            exit 1
-          fi
-          export VERSION
-          node -e "const fs=require('fs'); for (const f of ['src-tauri/tauri.conf.json','package.json']) { const p=JSON.parse(fs.readFileSync(f,'utf8')); p.version=process.env.VERSION; fs.writeFileSync(f,JSON.stringify(p,null,2)+'\n'); }"
-
       - name: Installer les dépendances JavaScript
-        run: npm ci
+        run: npm ci --no-audit --no-fund
 
-      - name: Vérifier le projet
+      - name: Vérifier que le tag correspond aux versions du projet
+        run: node scripts/check-versions.mjs --tag "$GITHUB_REF_NAME"
+
+      - name: Vérifier Svelte et TypeScript (svelte-check)
         run: npm run check
 
-      - name: Créer la release GitHub et les installateurs
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Compiler le frontend
+        run: npx vite build
+
+      - name: Publier le frontend compilé
+        uses: actions/upload-artifact@v7
         with:
-          tagName: ${{ github.ref_name }}
-          releaseName: "NOVA Launcher ${{ github.ref_name }}"
-          releaseBody: |
-            Nouvelle version de NOVA Launcher.
-            Consultez les notes et les fichiers ci-dessous pour l'installation.
-          releaseDraft: false
-          prerelease: false
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  bundle:
+    name: Installateurs
+    needs: frontend
+    uses: ./.github/workflows/_bundle.yml
+    with:
+      updater: ${{ vars.NOVA_UPDATER_ENABLED == 'true' }}
+      retention-days: 7
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+
+  publish:
+    name: Publier la release GitHub
+    needs: [frontend, bundle] # Aucune publication si un seul système échoue.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Récupérer tous les artefacts
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nova-launcher-*
+          merge-multiple: true
+          path: assets
+
+      - name: Vérifier la présence des installateurs attendus
+        shell: bash
+        run: |
+          v="${TAG#v}"
+          expected=(
+            "nova-launcher_${v}_linux-amd64.deb"
+            "nova-launcher_${v}_windows-x64-setup.exe"
+            "nova-launcher_${v}_windows-x64.msi"
+            "nova-launcher_${v}_macos-arm64.dmg"
+            "nova-launcher_${v}_macos-x64.dmg"
+          )
+          missing=0
+          for f in "${expected[@]}"; do
+            if [[ ! -s "assets/$f" ]]; then
+              echo "::error title=Installateur manquant::${f}"
+              missing=1
+            fi
+          done
+          if [[ "$missing" -ne 0 ]]; then exit 1; fi
+          echo "Installateurs présents :"
+          ls -l assets
+
+      - name: Calculer les sommes SHA-256
+        shell: bash
+        run: |
+          cd assets
+          find . -maxdepth 1 -type f ! -name SHA256SUMS.txt -printf '%P\n' \
+            | LC_ALL=C sort \
+            | xargs sha256sum > SHA256SUMS.txt
+          echo "Vérification croisée des sommes :"
+          sha256sum --check SHA256SUMS.txt
+          {
+            echo "### SHA-256"
+            echo
+            echo '```'
+            cat SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Rédiger les notes de version
+        shell: bash
+        run: |
+          v="${TAG#v}"
+          base="https://github.com/${GH_REPO}/releases/download/${TAG}"
+          changelog=$(gh api --method POST "repos/${GH_REPO}/releases/generate-notes" \
+            -f tag_name="${TAG}" --jq .body 2>/dev/null || true)
+          {
+            echo "## Téléchargements"
+            echo
+            echo "| Système | Fichier |"
+            echo "|---|---|"
+            echo "| Windows x64 (installateur) | [nova-launcher_${v}_windows-x64-setup.exe](${base}/nova-launcher_${v}_windows-x64-setup.exe) |"
+            echo "| Windows x64 (MSI) | [nova-launcher_${v}_windows-x64.msi](${base}/nova-launcher_${v}_windows-x64.msi) |"
+            echo "| macOS Apple Silicon | [nova-launcher_${v}_macos-arm64.dmg](${base}/nova-launcher_${v}_macos-arm64.dmg) |"
+            echo "| macOS Intel | [nova-launcher_${v}_macos-x64.dmg](${base}/nova-launcher_${v}_macos-x64.dmg) |"
+            echo "| Linux x64 (Debian/Ubuntu/Mint) | [nova-launcher_${v}_linux-amd64.deb](${base}/nova-launcher_${v}_linux-amd64.deb) |"
+            echo
+            echo "## Vérifier l'intégrité"
+            echo
+            echo "Télécharger \`SHA256SUMS.txt\` dans le même dossier que les fichiers, puis :"
+            echo
+            echo '```'
+            echo "sha256sum --check --ignore-missing SHA256SUMS.txt"
+            echo '```'
+            echo
+            echo "Sous macOS : \`shasum -a 256 --check --ignore-missing SHA256SUMS.txt\`."
+            echo
+            echo "> Les installateurs ne sont pas signés par un certificat de développeur : Windows SmartScreen"
+            echo "> et macOS Gatekeeper peuvent afficher un avertissement au premier lancement."
+            if [[ -n "$changelog" ]]; then
+              echo
+              echo "## Changements"
+              echo
+              echo "$changelog"
+            fi
+          } > release-notes.md
+
+      - name: Créer ou mettre à jour la release
+        shell: bash
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "La release $TAG existe : ses fichiers sont remplacés."
+            gh release upload "$TAG" assets/* --clobber
+          else
+            gh release create "$TAG" assets/* \
+              --title "NOVA Launcher ${TAG}" \
+              --notes-file release-notes.md \
+              --verify-tag
+          fi
+          echo "### Release publiée : https://github.com/${GH_REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
+
+  # -------------------------------------------------------------------------
+  # Mises à jour NOVA (optionnel). Voir docs/CI-CD.md avant d'activer.
+  # -------------------------------------------------------------------------
+  updater-manifest:
+    name: Générer latest.json
+    if: ${{ vars.NOVA_UPDATER_ENABLED == 'true' }}
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Récupérer les installateurs et signatures
+        uses: actions/download-artifact@v8
+        with:
+          pattern: nova-launcher-*
+          merge-multiple: true
+          path: assets
+
+      - name: Générer latest.json
+        run: |
+          node scripts/make-latest-json.mjs \
+            --dir assets --tag "$TAG" --repo "$GH_REPO" \
+            --out latest.json --notes "NOVA Launcher ${TAG}"
+          cat latest.json
+
+      - name: Joindre latest.json à la release
+        run: gh release upload "$TAG" latest.json --clobber
+
+      - name: Publier latest.json (artefact pour Pages)
+        uses: actions/upload-artifact@v7
+        with:
+          name: latest-json
+          path: latest.json
+          if-no-files-found: error
+          retention-days: 7
+
+  pages:
+    name: Déployer latest.json sur GitHub Pages
+    if: ${{ vars.NOVA_UPDATER_ENABLED == 'true' }}
+    needs: updater-manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Récupérer latest.json
+        uses: actions/download-artifact@v8
+        with:
+          name: latest-json
+          path: site
+
+      - name: Configurer Pages
+        uses: actions/configure-pages@v5
+
+      - name: Envoyer le site
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+
+      - name: Déployer
+        id: deploy
+        uses: actions/deploy-pages@v4

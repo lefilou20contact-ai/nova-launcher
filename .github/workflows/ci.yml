@@ -1,0 +1,166 @@
+# Intégration continue de NOVA Launcher.
+#
+#   Pull request     : frontend (Svelte + TypeScript), Rust (fmt + clippy sur Linux),
+#                      compilation Rust sur Windows et macOS (cargo check, rapide).
+#   Push sur main    : mêmes contrôles, puis empaquetage COMPLET des 3 systèmes
+#   / manuel           (le build complet remplace le cargo check : pas de compilation redondante).
+#
+# Les installateurs de main sont conservés 14 jours comme artefacts (pas de release).
+
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Frontend : vérifié et compilé UNE seule fois, puis réutilisé par les bundles.
+  # ---------------------------------------------------------------------------
+  frontend:
+    name: Frontend (Svelte + TypeScript)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer les dépendances JavaScript
+        run: npm ci --no-audit --no-fund
+
+      - name: Vérifier la cohérence des versions
+        run: node scripts/check-versions.mjs
+
+      - name: Vérifier Svelte et TypeScript (svelte-check)
+        run: npm run check
+
+      # `npm run build` relancerait svelte-check (déjà exécuté ci-dessus) : on appelle Vite directement.
+      - name: Compiler le frontend
+        run: npx vite build
+
+      - name: Publier le frontend compilé
+        uses: actions/upload-artifact@v7
+        with:
+          name: frontend-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 1
+
+  # ---------------------------------------------------------------------------
+  # Rust : formatage et analyse statique (Linux).
+  # ---------------------------------------------------------------------------
+  rust-lint:
+    name: Rust (fmt + clippy)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer les dépendances système Linux
+        uses: ./.github/actions/linux-deps
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      # tauri::generate_context! exige que "frontendDist" (../dist) existe à la compilation.
+      # Pour une simple analyse, un dossier factice suffit : inutile d'attendre le frontend.
+      - name: Créer un frontendDist factice
+        run: |
+          mkdir -p dist
+          echo '<!doctype html><title>ci</title>' > dist/index.html
+
+      # Le code existant n'a pas été formaté avec rustfmt : le contrôle avertit sans bloquer.
+      # Après un premier `cargo fmt` commité, supprimer `continue-on-error` pour le rendre bloquant.
+      - name: Vérifier le formatage (cargo fmt)
+        id: fmt
+        continue-on-error: true
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --all -- --check
+
+      - name: Avertir si le formatage diffère
+        if: steps.fmt.outcome == 'failure'
+        run: |
+          echo "::warning title=Formatage Rust::cargo fmt signale des différences. Lancer « cargo fmt » dans src-tauri puis commiter."
+
+      # Les erreurs bloquent ; les avertissements restent visibles dans les annotations.
+      # Pour les rendre bloquants : ajouter « -- -D warnings ».
+      - name: Analyser (cargo clippy)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
+
+  # ---------------------------------------------------------------------------
+  # Pull requests seulement : la compilation Rust doit passer aussi sous Windows et macOS.
+  # (Sur main, les bundles compilent déjà ces systèmes : pas de doublon.)
+  # ---------------------------------------------------------------------------
+  rust-check:
+    name: Compilation Rust (${{ matrix.os }})
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: check-${{ matrix.os }}
+          save-if: false
+
+      - name: Créer un frontendDist factice
+        shell: bash
+        run: |
+          mkdir -p dist
+          echo '<!doctype html><title>ci</title>' > dist/index.html
+
+      - name: Compiler (cargo check)
+        shell: bash
+        run: cargo check --manifest-path src-tauri/Cargo.toml --locked --all-targets
+
+  # ---------------------------------------------------------------------------
+  # Push sur main / lancement manuel : installateurs complets pour les 3 systèmes.
+  # ---------------------------------------------------------------------------
+  bundle:
+    name: Installateurs
+    if: github.event_name != 'pull_request'
+    needs: [frontend, rust-lint]
+    uses: ./.github/workflows/_bundle.yml
+    with:
+      updater: false
+      retention-days: 14
