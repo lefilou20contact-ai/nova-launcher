@@ -1,0 +1,20 @@
+
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "NOVA Launcher — Développement",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run tauri dev",
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "NOVA Launcher — Vérification TypeScript",
+      "type": "node-terminal",
+      "request": "launch",
+      "command": "npm run check",
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

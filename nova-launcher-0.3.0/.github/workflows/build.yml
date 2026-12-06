@@ -1,0 +1,88 @@
+name: NOVA Launcher — vérification Linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-deb:
+    name: Vérifier et construire le paquet .deb
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Installer Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Mettre Rust en cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+
+      - name: Installer les dépendances Linux
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential \
+            curl \
+            file \
+            libayatana-appindicator3-dev \
+            libgtk-3-dev \
+            libssl-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            patchelf
+
+      - name: Installer les dépendances JavaScript
+        run: npm ci
+
+      - name: Vérifier Svelte et TypeScript
+        run: npm run check
+
+      # Tauri lance lui-même `npm run build` via beforeBuildCommand.
+      # Le build frontend n'est donc pas relancé une deuxième fois ici.
+      - name: Construire NOVA au format DEB
+        run: npm run tauri -- build --bundles deb
+
+      - name: Vérifier le paquet Debian
+        shell: bash
+        run: |
+          shopt -s nullglob
+          packages=(src-tauri/target/release/bundle/deb/*.deb)
+          if (( ${#packages[@]} != 1 )); then
+            echo "::error::Un seul paquet .deb était attendu, trouvé : ${#packages[@]}"
+            printf '%s\n' "${packages[@]}"
+            exit 1
+          fi
+          dpkg-deb --info "${packages[0]}"
+          file "${packages[0]}"
+
+      - name: Publier l'artefact .deb
+        uses: actions/upload-artifact@v4
+        with:
+          name: nova-launcher-linux-deb
+          path: src-tauri/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 14
