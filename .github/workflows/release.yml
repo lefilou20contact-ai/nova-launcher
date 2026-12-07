@@ -273,13 +273,13 @@ jobs:
           test -f site/latest.json
 
       - name: Configurer Pages
-        uses: actions/configure-pages@v5
+        uses: actions/configure-pages@v6
 
       - name: Envoyer le site
-        uses: actions/upload-pages-artifact@v4
+        uses: actions/upload-pages-artifact@v5
         with:
           path: site
 
       - name: Déployer
         id: deploy
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
