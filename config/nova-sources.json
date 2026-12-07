@@ -1,10 +1,8 @@
 {
   "repositories": [
-    "lefilou20contact-ai/plume-launcher",
-    "lefilou20contact-ai/astra-echos"
+    "lefilou20contact-ai/plume-launcher"
   ],
   "notes": {
-    "plume-launcher": "Projet destiné à la bibliothèque NOVA.",
-    "astra-echos": "Projet interne destiné à la zone administration."
+    "plume-launcher": "Application disponible dans la bibliothèque NOVA."
   }
 }
