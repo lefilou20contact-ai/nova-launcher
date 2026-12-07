@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "updated_at": "2026-12-07",
+  "games": [],
+  "launchers": [
+    {
+      "id": "plume-launcher",
+      "name": "Plume Launcher",
+      "description": "Un launcher alternatif pour Minecraft.",
+      "category": "launcher",
+      "url": "https://github.com/lefilou20contact-ai/plume-launcher"
+    }
+  ]
+}
