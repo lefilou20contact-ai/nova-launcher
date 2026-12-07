@@ -12,6 +12,7 @@ export type NovaManifest = {
   name: string;
   description: string;
   repository: string;
+  iconUrl?: string;
   homepage?: string;
   releaseApi?: string;
   platforms?: Record<string, {
@@ -62,6 +63,31 @@ type GitHubRepository = {
 
 const API = 'https://api.github.com';
 const TIMEOUT = 15000;
+
+// Définition de secours pour Plume si son manifeste distant manque temporairement.
+// Un manifeste distant valide prend toujours la priorité.
+const FALLBACK_MANIFESTS: Record<string, NovaManifest> = {
+  'lefilou20contact-ai/plume-launcher': {
+    schemaVersion: 1,
+    nova: { enabled: true, visibility: 'library', kind: 'application' },
+    id: 'plume-launcher',
+    name: 'Plume Launcher',
+    description: 'Launcher léger pour gérer et lancer des instances Minecraft.',
+    repository: 'lefilou20contact-ai/plume-launcher',
+    homepage: 'https://github.com/lefilou20contact-ai/plume-launcher',
+    releaseApi: 'https://api.github.com/repos/lefilou20contact-ai/plume-launcher/releases/latest',
+    platforms: {
+      linux: {
+        architecture: 'x86_64',
+        preferredAsset: 'Plume_*_amd64.deb',
+        fallbackAsset: 'Plume_*_amd64.AppImage',
+        installMode: 'external_download'
+      }
+    },
+    updateCheck: 'github_latest_release',
+    autoInstall: false
+  }
+};
 
 class GitHubError extends Error {
   constructor(
@@ -160,6 +186,13 @@ function validateManifest(
     throw new Error('URL du projet invalide.');
   }
 
+  if (
+    manifest.iconUrl !== undefined &&
+    !isSafeHttpsUrl(manifest.iconUrl)
+  ) {
+    throw new Error('URL de l’icône du projet invalide.');
+  }
+
   if (manifest.releaseApi !== undefined) {
     const expectedUrl =
       `${API}/repos/${expectedRepo}/releases/latest`;
@@ -256,54 +289,74 @@ async function scanRepository(
 ): Promise<NovaRegistryEntry> {
   let manifest: NovaManifest;
 
-  // Étape 1 : vérifier le dépôt.
-  const repo = await getJson<GitHubRepository>(
-    `${API}/repos/${repository}`
-  );
-
-  if (
-    typeof repo.default_branch !== 'string' ||
-    !repo.default_branch
-  ) {
-    return createEntry(
-      placeholderManifest(repository),
-      'error',
-      'Branche principale introuvable.'
-    );
-  }
-
-  // Étape 2 : récupérer le manifeste.
-  const manifestUrl =
-    `https://raw.githubusercontent.com/${repository}/` +
-    `${encodeURIComponent(repo.default_branch)}/nova-app.json`;
-
-  const response = await fetch(manifestUrl, {
-    signal: AbortSignal.timeout(TIMEOUT)
-  });
-
-  if (!response.ok) {
-    return createEntry(
-      placeholderManifest(repository),
-      response.status === 404 ? 'invalid' : 'error',
-      response.status === 404
-        ? 'Fichier nova-app.json introuvable.'
-        : `Impossible de lire le manifeste (${response.status}).`
-    );
-  }
-
-  let rawManifest: unknown;
-
+  // Étape 1 : vérifier le dépôt. Si l'API GitHub est temporairement
+  // indisponible (notamment limite de requêtes), une source connue peut
+  // continuer avec son manifeste de secours et son endpoint de release.
+  let defaultBranch = '';
   try {
-    rawManifest = await response.json();
-    manifest = validateManifest(rawManifest, repository);
-  } catch (error) {
-    return createEntry(
-      placeholderManifest(repository),
-      'invalid',
-      error instanceof Error
-        ? error.message
-        : 'Manifeste invalide.'
+    const repo = await getJson<GitHubRepository>(
+      `${API}/repos/${repository}`
     );
+    if (typeof repo.default_branch === 'string') {
+      defaultBranch = repo.default_branch;
+    }
+  } catch (error) {
+    const fallback = FALLBACK_MANIFESTS[repository.toLowerCase()];
+    if (!fallback) throw error;
+    manifest = fallback;
+  }
+
+  if (!defaultBranch) {
+    const fallback = FALLBACK_MANIFESTS[repository.toLowerCase()];
+    if (!fallback) {
+      return createEntry(
+        placeholderManifest(repository),
+        'error',
+        'Branche principale introuvable.'
+      );
+    }
+    manifest = fallback;
+  }
+
+  if (defaultBranch) {
+    // Étape 2 : récupérer et valider le manifeste publié.
+    const manifestUrl =
+      `https://raw.githubusercontent.com/${repository}/` +
+      `${encodeURIComponent(defaultBranch)}/nova-app.json`;
+
+    const response = await fetch(manifestUrl, {
+      signal: AbortSignal.timeout(TIMEOUT)
+    });
+
+    if (!response.ok) {
+      const fallback = FALLBACK_MANIFESTS[repository.toLowerCase()];
+      if (response.status === 404 && fallback) {
+        manifest = fallback;
+      } else {
+        return createEntry(
+          placeholderManifest(repository),
+          response.status === 404 ? 'invalid' : 'error',
+          response.status === 404
+            ? 'Fichier nova-app.json introuvable.'
+            : `Impossible de lire le manifeste (${response.status}).`
+        );
+      }
+    } else {
+      let rawManifest: unknown;
+
+      try {
+        rawManifest = await response.json();
+        manifest = validateManifest(rawManifest, repository);
+      } catch (error) {
+        return createEntry(
+          placeholderManifest(repository),
+          'invalid',
+          error instanceof Error
+            ? error.message
+            : 'Manifeste invalide.'
+        );
+      }
+    }
   }
 
   // Étape 3 : récupérer la dernière release.
@@ -393,8 +446,6 @@ export function visibleInLibrary(
   entries: NovaRegistryEntry[]
 ): NovaRegistryEntry[] {
   return entries.filter(entry =>
-    entry.status !== 'invalid' &&
-    entry.status !== 'error' &&
     entry.manifest.nova.enabled &&
     entry.manifest.nova.visibility === 'library'
   );
@@ -404,8 +455,6 @@ export function visibleInAdmin(
   entries: NovaRegistryEntry[]
 ): NovaRegistryEntry[] {
   return entries.filter(entry =>
-    entry.status !== 'invalid' &&
-    entry.status !== 'error' &&
     entry.manifest.nova.enabled &&
     entry.manifest.nova.visibility === 'admin'
   );

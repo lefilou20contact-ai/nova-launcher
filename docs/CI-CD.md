@@ -1,59 +1,48 @@
-# CI/CD de NOVA Launcher
+# CI/CD de NOVA Launcher 0.3.0
 
-## Vue d'ensemble
+## Workflows
 
 | Fichier | Rôle |
 |---|---|
-| `.github/workflows/ci.yml` | PR, push sur `main`, lancement manuel : contrôles + installateurs (hors PR) |
-| `.github/workflows/release.yml` | Tag `vX.Y.Z` : build, release GitHub, `SHA256SUMS.txt`, `latest.json` (optionnel) |
-| `.github/workflows/_bundle.yml` | Workflow réutilisable : empaquetage des 3 systèmes |
-| `.github/actions/linux-deps/` | Dépendances APT de Tauri (Linux) |
-| `scripts/check-versions.mjs` | Cohérence des versions (et du tag) |
-| `scripts/collect-artifacts.sh` | Renommage normalisé des installateurs |
-| `scripts/make-latest-json.mjs` | Génération de `latest.json` |
-| `src-tauri/tauri.ci*.conf.json` | Surcharges CI (frontend déjà compilé, signatures de mise à jour) |
+| `.github/workflows/ci.yml` | Vérifie Svelte/TypeScript et Rust ; construit les installateurs sur `main` et sur lancement manuel |
+| `.github/workflows/_bundle.yml` | Workflow réutilisable de packaging Linux, Windows et macOS |
+| `.github/workflows/release.yml` | Sur tag `vX.Y.Z`, construit les installateurs, crée la GitHub Release, génère les sommes SHA-256 et publie `latest.json` |
+| `.github/workflows/deploy-website.yml` | Déploie le site vitrine complet et récupère le `latest.json` de la dernière release |
+| `.github/actions/linux-deps/` | Dépendances système Linux pour Tauri |
+| `scripts/check-versions.mjs` | Vérifie la cohérence des versions applicatives et Tauri |
+| `scripts/collect-artifacts.sh` | Renomme les installateurs sous des noms stables |
+| `scripts/make-latest-json.mjs` | Génère le manifeste de mise à jour |
 
-Le frontend est vérifié et compilé **une seule fois** (`svelte-check` puis `vite build`) ; les bundles
-réutilisent ce `dist`. Sur `main`, le bundle complet remplace le `cargo check` des PR.
+Le frontend est contrôlé et compilé une seule fois par le job frontend. Les bundles réutilisent ensuite le dossier `dist`.
 
-## Formats produits
+## Installateurs de release
 
 | Système | Fichiers |
 |---|---|
-| Windows x64 | `nova-launcher_X.Y.Z_windows-x64-setup.exe` (NSIS), `nova-launcher_X.Y.Z_windows-x64.msi` |
+| Linux x64 | `nova-launcher_X.Y.Z_linux-amd64.deb` et `nova-launcher_X.Y.Z_linux-amd64.AppImage` |
+| Windows x64 | `nova-launcher_X.Y.Z_windows-x64-setup.exe` et `nova-launcher_X.Y.Z_windows-x64.msi` |
 | macOS Apple Silicon | `nova-launcher_X.Y.Z_macos-arm64.dmg` |
 | macOS Intel | `nova-launcher_X.Y.Z_macos-x64.dmg` |
-| Linux x64 | `nova-launcher_X.Y.Z_linux-amd64.deb` (jamais d'AppImage) |
+
+NOVA génère maintenant un `.deb` et un `.AppImage` sur le runner Linux. Les applications externes, notamment Plume Launcher, gardent leurs propres formats déclarés dans leur manifeste.
 
 ## Publier une version
 
-1. Choisir `X.Y.Z` et le mettre **partout** : `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`,
-   `src-tauri/Cargo.lock` (obtenu avec `cargo update -p nova-launcher` dans `src-tauri`) et `src-tauri/tauri.conf.json`.
-2. Vérifier : `node scripts/check-versions.mjs`
-3. Commiter, pousser sur `main`, attendre une CI verte.
-4. `git tag vX.Y.Z && git push origin vX.Y.Z`
+1. Mettre à jour la version dans `package.json`, `package-lock.json`, `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` et `src-tauri/tauri.conf.json`.
+2. Vérifier les versions avec `node scripts/check-versions.mjs`.
+3. Commiter et pousser sur `main`, puis attendre la réussite de CI.
+4. Créer et pousser un tag, par exemple `git tag v0.3.1 && git push origin v0.3.1`.
 
-Un tag qui ne correspond pas aux fichiers fait échouer la release **avant** toute compilation.
-Seul le format `vX.Y.Z` est accepté (le MSI de Windows refuse les pré-versions alphabétiques).
+Un tag qui ne correspond pas à la version des fichiers fait échouer la release avant la compilation.
 
-## Mises à jour automatiques (désactivées par défaut)
+## Manifeste de mise à jour
 
-Prérequis, à faire une fois :
+À chaque release, `latest.json` est joint à la GitHub Release et déployé à la racine du site GitHub Pages. Il contient `deb_url` et `release_url` pour le panneau de mise à jour Linux. Si les secrets de signature Tauri sont configurés, il peut aussi contenir les métadonnées signées Windows/macOS ; l'application ne les consomme pas encore pour une mise à jour automatique.
 
-1. `npx tauri signer generate -w ~/.tauri/nova.key` (garder la clé privée hors du dépôt).
-2. Secrets du dépôt : `TAURI_SIGNING_PRIVATE_KEY` (contenu de la clé) et, si définie,
-   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
-3. Réglages > Pages > Source : **GitHub Actions**.
-4. Variable du dépôt `NOVA_UPDATER_ENABLED` = `true`.
+Pour activer les signatures Tauri, configurer `TAURI_SIGNING_PRIVATE_KEY` et éventuellement `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` dans les secrets du dépôt. Ne jamais commiter la clé privée.
 
-Effet : les bundles Windows/macOS produisent des `.sig`, la release reçoit `latest.json`, et GitHub Pages
-publie `https://<propriétaire>.github.io/<dépôt>/latest.json`.
-
-Limites : Pages ne servira **que** `latest.json` (un déploiement remplace tout le site) ; Linux est absent du
-manifeste car l'updater Tauri 2 ne met pas à jour un `.deb` ; l'application n'embarque pas encore
-`tauri-plugin-updater` ni la clé publique (`plugins.updater` dans `tauri.conf.json`).
+Le déploiement du site et celui du manifeste utilisent le même groupe de concurrence GitHub Pages et publient le site complet afin que `latest.json` ne remplace pas la page d'accueil.
 
 ## Signature des installateurs
 
-Non configurée : SmartScreen (Windows) et Gatekeeper (macOS) afficheront un avertissement. Les certificats
-Windows et Apple ne sont pas fournis ; ne pas les ajouter comme variables vides (Tauri les interpréterait comme définis).
+Les installateurs ne sont pas signés avec des certificats de distribution Windows ou Apple. SmartScreen et Gatekeeper peuvent donc afficher un avertissement au premier lancement.

@@ -25,7 +25,12 @@ struct Game {
     source_url: Option<String>,
     install_dir: Option<String>,
     cover_url: Option<String>,
+    icon_url: Option<String>,
     description: Option<String>,
+    #[serde(default)]
+    controller_mode: Option<String>,
+    #[serde(default)]
+    steam_app_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -35,6 +40,7 @@ struct NewGame {
     executable_path: String,
     working_directory: Option<String>,
     version: String,
+    icon_url: Option<String>,
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -48,6 +54,7 @@ struct CatalogItem {
     sha256: Option<String>,
     executable: String,
     cover_url: Option<String>,
+    icon_url: Option<String>,
     platform: Option<String>,
 }
 
@@ -57,6 +64,30 @@ struct Settings {
     catalog_url: String,
     install_root: String,
 }
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+struct LatestRelease {
+    version: String,
+    deb_url: String,
+    release_url: String,
+    #[serde(default)]
+    notes: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfo {
+    current_version: String,
+    latest_version: String,
+    update_available: bool,
+    deb_url: String,
+    release_url: String,
+    notes: String,
+}
+
+const LATEST_RELEASE_URL: &str =
+    "https://lefilou20contact-ai.github.io/nova-launcher/latest.json";
 
 fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let p = app.path().app_data_dir().map_err(|e| e.to_string())?;
@@ -140,6 +171,10 @@ fn list_games(app: AppHandle) -> Result<Vec<Game>, String> {
 
 #[tauri::command]
 fn add_game(app: AppHandle, input: NewGame) -> Result<Game, String> {
+    if let Some(icon_url) = input.icon_url.as_deref() {
+        check_https(icon_url)?;
+    }
+
     let title = input.title.trim();
     let exe = PathBuf::from(input.executable_path.trim());
 
@@ -171,7 +206,10 @@ fn add_game(app: AppHandle, input: NewGame) -> Result<Game, String> {
         source_url: None,
         install_dir: None,
         cover_url: None,
+        icon_url: input.icon_url,
         description: None,
+        controller_mode: None,
+        steam_app_id: None,
     };
 
     let mut all = load_games(&app)?;
@@ -202,34 +240,77 @@ fn launch_game(app: AppHandle, id: Uuid) -> Result<(), String> {
         .find(|g| g.id == id)
         .ok_or("Jeu introuvable.")?;
 
-    let exe = Path::new(&game.executable_path);
+    if game.controller_mode.as_deref() == Some("steam-input") {
+        let app_id = game.steam_app_id.as_deref()
+            .filter(|value| !value.is_empty())
+            .ok_or("AppID Steam manquant pour ce jeu.")?;
 
+        if !app_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err("AppID Steam invalide.".into());
+        }
+
+        return Command::new("steam")
+            .arg("-applaunch")
+            .arg(app_id)
+            .spawn()
+            .map(|_| ())
+            .map_err(|e| format!("Impossible de lancer Steam Input : {e}. Vérifie que Steam est installé."));
+    }
+
+    let exe = Path::new(&game.executable_path);
     if !exe.is_file() {
-        return Err(
-            "Exécutable introuvable. Le jeu a peut-être été déplacé.".into()
-        );
+        return Err("Exécutable introuvable. Le jeu a peut-être été déplacé.".into());
     }
 
     let mut command = Command::new(exe);
-
     if let Some(working_dir) = game.working_directory {
         command.current_dir(working_dir);
     } else if let Some(parent) = exe.parent() {
         command.current_dir(parent);
     }
 
-    command
-        .spawn()
-        .map_err(|e| format!("Lancement impossible : {e}"))?;
+    command.spawn().map(|_| ())
+        .map_err(|e| format!("Lancement impossible : {e}"))
+}
 
-    Ok(())
+#[tauri::command]
+fn save_game_controller_settings(
+    app: AppHandle,
+    id: Uuid,
+    mode: String,
+    steam_app_id: Option<String>,
+) -> Result<(), String> {
+    if mode != "default" && mode != "steam-input" {
+        return Err("Mode de manette non reconnu.".into());
+    }
+
+    if mode == "steam-input" {
+        let app_id = steam_app_id.as_deref().unwrap_or("").trim();
+        if app_id.is_empty() || !app_id.chars().all(|c| c.is_ascii_digit()) {
+            return Err("Un AppID Steam numérique est requis.".into());
+        }
+    }
+
+    let mut games = load_games(&app)?;
+    let game = games.iter_mut().find(|game| game.id == id)
+        .ok_or("Jeu introuvable.")?;
+
+    game.controller_mode = Some(mode.clone());
+    game.steam_app_id = if mode == "steam-input" {
+        steam_app_id.map(|value| value.trim().to_string())
+    } else {
+        None
+    };
+
+    save_games(&app, &games)
 }
 
 fn check_https(url: &str) -> Result<(), String> {
-    if !url.starts_with("https://") {
-        return Err("Seules les URL HTTPS sont acceptées.".into());
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|_| "URL invalide.".to_string())?;
+    if parsed.scheme() != "https" || parsed.host_str().is_none() {
+        return Err("Seules les URL HTTPS valides sont acceptées.".into());
     }
-
     Ok(())
 }
 
@@ -281,6 +362,12 @@ fn safe_rel(path: &str) -> Result<PathBuf, String> {
 #[tauri::command]
 fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
     check_https(&item.download_url)?;
+    if let Some(icon_url) = item.icon_url.as_deref() {
+        check_https(icon_url)?;
+    }
+    if let Some(cover_url) = item.cover_url.as_deref() {
+        check_https(cover_url)?;
+    }
 
     if item.id.trim().is_empty() || item.title.trim().is_empty() {
         return Err("Entrée de catalogue incomplète.".into());
@@ -309,13 +396,7 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
         .collect();
 
     let target = root.join(&safe_id);
-
-    if target.exists() {
-        fs::remove_dir_all(&target)
-            .map_err(|e| {
-                format!("Nettoyage de l’ancienne version impossible : {e}")
-            })?;
-    }
+    let staging = root.join(format!(".{safe_id}.installing-{}", Uuid::new_v4()));
 
     let bytes = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(300))
@@ -344,7 +425,7 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
         }
     }
 
-    fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+    fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
 
     let mut archive = ZipArchive::new(Cursor::new(bytes))
         .map_err(|e| format!("Archive ZIP invalide : {e}"))?;
@@ -376,7 +457,7 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
             );
         }
 
-        let output = target.join(relative_path);
+        let output = staging.join(relative_path);
 
         if file.is_dir() {
             fs::create_dir_all(&output)
@@ -396,7 +477,7 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
     }
 
     let executable_relative = safe_rel(&item.executable)?;
-    let executable = target.join(executable_relative);
+    let executable = staging.join(&executable_relative);
 
     if !executable.is_file() {
         return Err(
@@ -419,17 +500,40 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
             .map_err(|e| e.to_string())?;
     }
 
+    let backup = root.join(format!(".{safe_id}.backup-{}", Uuid::new_v4()));
+    let had_previous = target.exists();
+
+    if had_previous {
+        fs::rename(&target, &backup)
+            .map_err(|e| format!("Impossible de mettre l’ancienne version de côté : {e}"))?;
+    }
+
+    if let Err(error) = fs::rename(&staging, &target) {
+        if had_previous {
+            let _ = fs::rename(&backup, &target);
+        }
+        let _ = fs::remove_dir_all(&staging);
+        return Err(format!("Installation finale impossible : {error}"));
+    }
+
+    if had_previous {
+        let _ = fs::remove_dir_all(&backup);
+    }
+
     let game = Game {
         id: Uuid::new_v4(),
         title: item.title,
-        executable_path: executable.to_string_lossy().into(),
+        executable_path: target.join(executable_relative).to_string_lossy().into(),
         working_directory: Some(target.to_string_lossy().into()),
         version: item.version,
         installed_at: format!("{:?}", std::time::SystemTime::now()),
         source_url: Some(item.download_url),
         install_dir: Some(target.to_string_lossy().into()),
         cover_url: item.cover_url,
+        icon_url: item.icon_url,
         description: Some(item.description),
+        controller_mode: None,
+        steam_app_id: None,
     };
 
     let mut all = load_games(&app)?;
@@ -444,6 +548,108 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
     Ok(game)
 }
 
+fn version_tuple(value: &str) -> Option<(u64, u64, u64)> {
+    let clean = value.trim().trim_start_matches('v');
+    let mut parts = clean.split('.');
+    let major = parts.next()?.parse().ok()?;
+    let minor = parts.next()?.parse().ok()?;
+    let patch = parts.next()?.split('-').next()?.parse().ok()?;
+    Some((major, minor, patch))
+}
+
+#[tauri::command]
+fn check_nova_update() -> Result<UpdateInfo, String> {
+    let release: LatestRelease = reqwest::blocking::Client::builder()
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| e.to_string())?
+        .get(LATEST_RELEASE_URL)
+        .send()
+        .map_err(|e| format!("Impossible de contacter GitHub Pages : {e}"))?
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .map_err(|e| format!("Fichier latest.json invalide : {e}"))?;
+
+    let deb = reqwest::Url::parse(&release.deb_url)
+        .map_err(|_| "URL du paquet DEB invalide.".to_string())?;
+    let release_page = reqwest::Url::parse(&release.release_url)
+        .map_err(|_| "URL de la release invalide.".to_string())?;
+
+    if deb.scheme() != "https" || deb.host_str() != Some("github.com")
+        || release_page.scheme() != "https" || release_page.host_str() != Some("github.com")
+    {
+        return Err("Les liens de mise à jour doivent pointer vers GitHub en HTTPS.".into());
+    }
+
+    let current = env!("CARGO_PKG_VERSION").to_string();
+    let update_available = match (version_tuple(&release.version), version_tuple(&current)) {
+        (Some(latest), Some(installed)) => latest > installed,
+        _ => return Err("Format de version invalide dans latest.json.".into()),
+    };
+
+    Ok(UpdateInfo {
+        current_version: current,
+        latest_version: release.version,
+        update_available,
+        deb_url: release.deb_url,
+        release_url: release.release_url,
+        notes: release.notes,
+    })
+}
+
+fn open_url_in_browser(url: &str) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    let mut command = {
+        let mut command = Command::new("rundll32");
+        command.args(["url.dll,FileProtocolHandler", url]);
+        command
+    };
+
+    #[cfg(target_os = "macos")]
+    let mut command = {
+        let mut command = Command::new("open");
+        command.arg(url);
+        command
+    };
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut command = {
+        let mut command = Command::new("xdg-open");
+        command.arg(url);
+        command
+    };
+
+    command
+        .spawn()
+        .map(|_| ())
+        .map_err(|error| format!("Impossible d’ouvrir le navigateur : {error}"))
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|_| "URL externe invalide.".to_string())?;
+
+    if parsed.scheme() != "https" || parsed.host_str() != Some("github.com") {
+        return Err("Seuls les liens GitHub en HTTPS sont autorisés.".into());
+    }
+
+    open_url_in_browser(parsed.as_str())
+}
+
+#[tauri::command]
+fn open_nova_update_download(url: String) -> Result<(), String> {
+    let parsed = reqwest::Url::parse(&url)
+        .map_err(|_| "URL de téléchargement invalide.".to_string())?;
+
+    if parsed.scheme() != "https" || parsed.host_str() != Some("github.com") {
+        return Err("Le téléchargement doit provenir de GitHub en HTTPS.".into());
+    }
+
+    open_url_in_browser(parsed.as_str())
+}
+
 fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
@@ -453,8 +659,12 @@ fn main() {
             add_game,
             remove_game,
             launch_game,
+            save_game_controller_settings,
             fetch_catalog,
-            install_game
+            install_game,
+            check_nova_update,
+            open_nova_update_download,
+            open_external_url
         ])
         .run(tauri::generate_context!())
         .expect("Impossible de démarrer NOVA Launcher");

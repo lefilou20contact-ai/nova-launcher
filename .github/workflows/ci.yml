@@ -35,6 +35,9 @@ jobs:
     name: Frontend (Svelte + TypeScript)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
     steps:
       - name: Récupérer le dépôt
         uses: actions/checkout@v7

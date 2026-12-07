@@ -1,3 +1,5 @@
+export type ControllerMode = 'default' | 'steam-input';
+
 export type Game = {
   id: string;
   title: string;
@@ -8,7 +10,10 @@ export type Game = {
   sourceUrl?: string;
   installDir?: string;
   coverUrl?: string;
+  iconUrl?: string;
   description?: string;
+  controllerMode?: ControllerMode;
+  steamAppId?: string;
 };
 
 export type CatalogItem = {
@@ -20,5 +25,6 @@ export type CatalogItem = {
   sha256?: string;
   executable: string;
   coverUrl?: string;
+  iconUrl?: string;
   platform?: string;
 };

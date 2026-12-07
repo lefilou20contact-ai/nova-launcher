@@ -13,7 +13,7 @@
 #   updater    : "true" pour exiger aussi les signatures (.sig) de mise à jour
 #
 # Nommage : nova-launcher_<version>_<label><suffixe>
-#   Linux   : .deb
+#   Linux   : .deb + .AppImage
 #   Windows : -setup.exe (NSIS) et .msi (WiX)
 #   macOS   : .dmg (+ .app.tar.gz pour l'updater)
 #
@@ -63,6 +63,7 @@ echo "Collecte des artefacts (${kind}, ${label}, v${version})"
 case "$kind" in
   linux)
     take deb '*.deb' '.deb'
+    take appimage '*.AppImage' '.AppImage'
     ;;
   windows)
     take nsis '*-setup.exe' '-setup.exe'

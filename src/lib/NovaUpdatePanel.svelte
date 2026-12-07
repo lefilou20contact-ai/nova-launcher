@@ -1,185 +1,102 @@
-
 <script lang="ts">
-  import { onMount } from 'svelte';
   import { invoke, isTauri } from '@tauri-apps/api/core';
 
   type UpdateInfo = {
     currentVersion: string;
     latestVersion: string;
     updateAvailable: boolean;
-    downloadUrl: string;
+    debUrl: string;
     releaseUrl: string;
     notes: string;
   };
 
-  let update: UpdateInfo | null = null;
-  let loading = false;
+  let info: UpdateInfo | null = null;
+  let checking = false;
   let error = '';
   let native = false;
+  let platformNotice = '';
 
-  async function checkUpdate() {
-    if (loading) return;
-
-    loading = true;
+  async function check() {
+    checking = true;
     error = '';
-
     try {
       native = await isTauri();
-
+      platformNotice = '';
       if (!native) {
-        error = 'La vérification est disponible dans la version bureau.';
+        platformNotice = 'La vérification des mises à jour .deb est disponible dans la version bureau Linux.';
         return;
       }
-
-      update = await invoke<UpdateInfo>('check_nova_update');
+      if (!/Linux/i.test(navigator.userAgent) || /Android/i.test(navigator.userAgent)) {
+        platformNotice = 'Le contrôle automatique du paquet .deb est réservé à Linux. Pour Windows et macOS, utilisez les installateurs de GitHub Releases.';
+        return;
+      }
+      info = await invoke<UpdateInfo>('check_nova_update');
     } catch (e) {
       error = String(e);
-      update = null;
     } finally {
-      loading = false;
+      checking = false;
     }
   }
 
-  async function downloadUpdate() {
+  async function download() {
+    if (!info?.debUrl) return;
     try {
-      await invoke('open_nova_update_download');
+      await invoke('open_nova_update_download', { url: info.debUrl });
     } catch (e) {
       error = String(e);
     }
   }
-
-  onMount(() => {
-    void checkUpdate();
-  });
 </script>
 
 <section class="update-card">
-  <div class="update-heading">
+  <div class="update-top">
     <div>
-      <span class="eyebrow">MISES À JOUR</span>
+      <span class="update-eyebrow">MISES À JOUR</span>
       <h2>Version de NOVA</h2>
-      <p>Vérification depuis le serveur officiel NOVA.</p>
+      <p>Les mises à jour Linux sont distribuées au format .deb.</p>
     </div>
-
-    <button
-      class="secondary-button"
-      onclick={checkUpdate}
-      disabled={loading}
-    >
-      {loading ? 'Vérification…' : 'Vérifier'}
+    <button class="update-button" disabled={checking} onclick={check}>
+      {checking ? 'Vérification…' : 'Vérifier'}
     </button>
   </div>
 
-  {#if error}
-    <p class="update-error">{error}</p>
-  {:else if update}
-    <div class="update-version">
-      <span>Version installée</span>
-      <strong>{update.currentVersion}</strong>
+  {#if platformNotice}
+    <p class="update-hint">{platformNotice}</p>
+  {:else if info}
+    <div class="update-result">
+      <div><span>Version installée</span><strong>{info.currentVersion}</strong></div>
+      <div><span>Dernière version</span><strong>{info.latestVersion}</strong></div>
+      {#if info.updateAvailable}
+        <p class="update-available">Une nouvelle version est disponible.</p>
+        <button class="update-download" onclick={download}>Télécharger le paquet .deb</button>
+      {:else}
+        <p class="update-current">NOVA est à jour.</p>
+      {/if}
+      {#if info.notes}<p class="update-notes">{info.notes}</p>{/if}
+      {#if info.releaseUrl}<a href={info.releaseUrl} target="_blank" rel="noopener noreferrer">Voir les notes de version ↗</a>{/if}
     </div>
-
-    <div class="update-version">
-      <span>Dernière version</span>
-      <strong>{update.latestVersion}</strong>
-    </div>
-
-    {#if update.updateAvailable}
-      <div class="update-available">
-        <strong>Une nouvelle version est disponible.</strong>
-        <p>{update.notes || 'Consultez la publication pour connaître les changements.'}</p>
-
-        <button class="primary-button" onclick={downloadUpdate}>
-          Télécharger le paquet .deb
-        </button>
-
-        <a href={update.releaseUrl} target="_blank" rel="noopener noreferrer">
-          Consulter les notes de version
-        </a>
-      </div>
-    {:else}
-      <p class="update-current">
-        NOVA est à jour.
-      </p>
-    {/if}
-  {:else if loading}
-    <p>Connexion au serveur de mises à jour…</p>
+  {:else}
+    <p class="update-hint">La vérification utilise le fichier HTTPS latest.json publié sur GitHub Pages.</p>
   {/if}
+  {#if error}<p class="update-error">{error}</p>{/if}
 </section>
 
 <style>
-  .update-card {
-    margin: 18px 0;
-    padding: 24px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--surface);
-  }
-
-  .update-heading {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    margin-bottom: 20px;
-  }
-
-  .update-heading h2 {
-    margin: 0 0 6px;
-    font-size: 1rem;
-  }
-
-  .update-heading p,
-  .update-card p {
-    color: var(--muted);
-    font-size: .8rem;
-  }
-
-  .update-version {
-    display: flex;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 12px 0;
-    border-top: 1px solid var(--border);
-    color: var(--muted);
-    font-size: .82rem;
-  }
-
-  .update-version strong {
-    color: var(--text);
-  }
-
-  .update-available {
-    margin-top: 16px;
-    padding: 16px;
-    border-radius: 9px;
-    background: rgba(112,213,234,.08);
-  }
-
-  .update-available p {
-    line-height: 1.5;
-  }
-
-  .update-available a {
-    display: block;
-    margin-top: 13px;
-    color: var(--accent);
-    font-size: .8rem;
-  }
-
-  .update-current {
-    margin: 15px 0 0;
-    color: #8cdbb5 !important;
-  }
-
-  .update-error {
-    color: #ff9999 !important;
-    overflow-wrap: anywhere;
-  }
-
-  @media(max-width: 560px) {
-    .update-heading {
-      align-items: flex-start;
-      flex-direction: column;
-    }
-  }
+  .update-card{margin-bottom:18px;padding:24px;border:1px solid rgba(140,150,180,.18);border-radius:12px;background:#101927}
+  .update-top{display:flex;align-items:center;justify-content:space-between;gap:16px}
+  .update-eyebrow{font-size:.65rem;letter-spacing:.16em;color:#83dceb;font-weight:800}
+  .update-top h2{margin:7px 0;font-size:1rem}
+  .update-top p,.update-hint,.update-notes{margin:0;color:#8492a7;font-size:.78rem;line-height:1.55}
+  .update-button,.update-download{border:1px solid rgba(150,160,190,.3);border-radius:8px;padding:10px 14px;background:#1a2a3e;color:#e9eef7;cursor:pointer}
+  .update-download{margin-top:8px;background:#83dceb;color:#07151e;border:0;font-weight:700}
+  .update-result{margin-top:20px;padding-top:16px;border-top:1px solid rgba(255,255,255,.07)}
+  .update-result>div{display:flex;justify-content:space-between;padding:6px 0;font-size:.8rem}
+  .update-result>div span{color:#8492a7}
+  .update-result>div strong{color:#e9eef7}
+  .update-available,.update-current{font-size:.82rem;font-weight:700}
+  .update-available{color:#9ce7c7}.update-current{color:#9ceaf5}
+  .update-notes{margin:10px 0}
+  .update-result a{color:#9ceaf5;font-size:.8rem}
+  .update-error{margin:12px 0 0;color:#ffaaaa;font-size:.78rem}
+  @media(max-width:560px){.update-top{align-items:flex-start;flex-direction:column}}
 </style>

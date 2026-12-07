@@ -6,7 +6,7 @@
 # (neutralisé par src-tauri/tauri.ci*.conf.json) : pas de recompilation du frontend.
 #
 # Sorties (artefacts, un par système) : nova-launcher-<label>
-#   linux-amd64 : .deb
+#   linux-amd64 : .deb + .AppImage
 #   windows-x64 : -setup.exe (NSIS) + .msi (WiX)
 #   macos-arm64 : .dmg (Apple Silicon)
 #   macos-x64   : .dmg (Intel, compilé en croisé sur un runner arm64)
@@ -46,7 +46,7 @@ jobs:
       fail-fast: false # Tous les systèmes sont compilés pour voir toutes les erreurs d'un coup.
       matrix:
         include:
-          - { label: linux-amd64, runner: ubuntu-24.04, kind: linux, triple: "", bundles: "deb" }
+          - { label: linux-amd64, runner: ubuntu-24.04, kind: linux, triple: "", bundles: "deb,appimage" }
           - { label: windows-x64, runner: windows-latest, kind: windows, triple: "", bundles: "nsis,msi" }
           - { label: macos-arm64, runner: macos-latest, kind: macos, triple: aarch64-apple-darwin, bundles: "app,dmg" }
           - { label: macos-x64, runner: macos-latest, kind: macos, triple: x86_64-apple-darwin, bundles: "app,dmg" }

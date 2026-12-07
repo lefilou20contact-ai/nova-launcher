@@ -1,6 +1,6 @@
 [package]
 name = "nova-launcher"
-version = "0.2.0"
+version = "0.3.0"
 description = "Un launcher de jeux léger et indépendant"
 authors = ["NOVA Launcher contributors"]
 edition = "2021"

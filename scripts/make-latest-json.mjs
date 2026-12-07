@@ -40,32 +40,44 @@ const version = tag.slice(1);
 const prefix = `nova-launcher_${version}_`;
 const url = (file) => `https://github.com/${repo}/releases/download/${tag}/${file}`;
 
-function entry(file) {
+function signedEntry(file) {
   const sigPath = join(dir, `${file}.sig`);
   if (!existsSync(join(dir, file)) || !existsSync(sigPath)) {
-    throw new Error(`Fichier ou signature manquant : ${file}(.sig)`);
+    return null;
   }
   return { signature: readFileSync(sigPath, 'utf8').trim(), url: url(file) };
 }
 
 const platforms = {};
-try {
-  const nsis = entry(`${prefix}windows-x64-setup.exe`);
-  const msi = entry(`${prefix}windows-x64.msi`);
-  platforms['windows-x86_64'] = nsis;
-  platforms['windows-x86_64-nsis'] = nsis;
-  platforms['windows-x86_64-msi'] = msi;
-  platforms['darwin-aarch64'] = entry(`${prefix}macos-arm64.app.tar.gz`);
-  platforms['darwin-x86_64'] = entry(`${prefix}macos-x64.app.tar.gz`);
-} catch (e) {
-  console.error(`::error title=latest.json incomplet::${e.message}`);
+const signedFiles = [
+  ['windows-x86_64', `${prefix}windows-x64-setup.exe`],
+  ['windows-x86_64-nsis', `${prefix}windows-x64-setup.exe`],
+  ['windows-x86_64-msi', `${prefix}windows-x64.msi`],
+  ['darwin-aarch64', `${prefix}macos-arm64.app.tar.gz`],
+  ['darwin-x86_64', `${prefix}macos-x64.app.tar.gz`],
+];
+
+for (const [platform, file] of signedFiles) {
+  const signed = signedEntry(file);
+  if (signed) platforms[platform] = signed;
+}
+
+const debFile = `${prefix}linux-amd64.deb`;
+const debPath = join(dir, debFile);
+if (!existsSync(debPath)) {
+  console.error(`::error::Paquet Linux manquant : ${debFile}`);
   process.exit(1);
 }
 
+// Le bloc `platforms` sert au format updater Tauri sur Windows/macOS.
+// `deb_url` et `release_url` sont également consommés par le panneau
+// de mise à jour intégré à NOVA pour sa distribution Linux en .deb.
 const manifest = {
   version,
   notes,
   pub_date: new Date().toISOString(),
+  deb_url: url(debFile),
+  release_url: `https://github.com/${repo}/releases/tag/${tag}`,
   platforms,
 };
 

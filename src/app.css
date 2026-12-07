@@ -1009,3 +1009,45 @@ p {
     animation-duration: .01ms !important;
   }
 }
+
+
+/* NOVA 0.3 — réglages par jeu et champs complémentaires */
+.controller-button {
+  width: 40px;
+  min-height: 36px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: rgba(112,213,234,.08);
+  color: #a9eff9;
+  font-size: 1rem;
+}
+.controller-button:hover { background: rgba(112,213,234,.18); }
+.controller-label {
+  display: block;
+  margin-top: 9px;
+  color: #78899e;
+  font-size: .68rem;
+}
+.modal select,
+.settings-card select {
+  width: 100%;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #091321;
+  color: var(--text);
+  outline: none;
+  font: inherit;
+  font-size: .82rem;
+}
+.modal-help {
+  margin: -4px 0 16px;
+  color: var(--muted);
+  font-size: .76rem;
+  line-height: 1.55;
+}
+.game-cover img {
+  object-fit: contain;
+  padding: 14px;
+}

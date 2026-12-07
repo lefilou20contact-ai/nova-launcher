@@ -34,6 +34,9 @@ jobs:
     name: Contrôles et frontend
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
     steps:
       - name: Récupérer le dépôt
         uses: actions/checkout@v7
@@ -100,6 +103,7 @@ jobs:
           v="${TAG#v}"
           expected=(
             "nova-launcher_${v}_linux-amd64.deb"
+            "nova-launcher_${v}_linux-amd64.AppImage"
             "nova-launcher_${v}_windows-x64-setup.exe"
             "nova-launcher_${v}_windows-x64.msi"
             "nova-launcher_${v}_macos-arm64.dmg"
@@ -149,7 +153,7 @@ jobs:
             echo "| Windows x64 (MSI) | [nova-launcher_${v}_windows-x64.msi](${base}/nova-launcher_${v}_windows-x64.msi) |"
             echo "| macOS Apple Silicon | [nova-launcher_${v}_macos-arm64.dmg](${base}/nova-launcher_${v}_macos-arm64.dmg) |"
             echo "| macOS Intel | [nova-launcher_${v}_macos-x64.dmg](${base}/nova-launcher_${v}_macos-x64.dmg) |"
-            echo "| Linux x64 (Debian/Ubuntu/Mint) | [nova-launcher_${v}_linux-amd64.deb](${base}/nova-launcher_${v}_linux-amd64.deb) |"
+            echo "| Linux x64 (Debian/Ubuntu/Mint) | [Paquet .deb](${base}/nova-launcher_${v}_linux-amd64.deb) · [AppImage](${base}/nova-launcher_${v}_linux-amd64.AppImage) |"
             echo
             echo "## Vérifier l'intégrité"
             echo
@@ -186,11 +190,12 @@ jobs:
           echo "### Release publiée : https://github.com/${GH_REPO}/releases/tag/${TAG}" >> "$GITHUB_STEP_SUMMARY"
 
   # -------------------------------------------------------------------------
-  # Mises à jour NOVA (optionnel). Voir docs/CI-CD.md avant d'activer.
+  # latest.json est publié à chaque release pour le contrôle Linux .deb.
+  # Les signatures updater Windows/macOS restent optionnelles.
   # -------------------------------------------------------------------------
   updater-manifest:
     name: Générer latest.json
-    if: ${{ vars.NOVA_UPDATER_ENABLED == 'true' }}
+    if: needs.publish.result == 'success'
     needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -236,25 +241,36 @@ jobs:
 
   pages:
     name: Déployer latest.json sur GitHub Pages
-    if: ${{ vars.NOVA_UPDATER_ENABLED == 'true' }}
     needs: updater-manifest
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
+      contents: read
       pages: write
       id-token: write
     concurrency:
-      group: pages
+      group: github-pages
       cancel-in-progress: false
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - name: Récupérer le site
+        uses: actions/checkout@v7
+
       - name: Récupérer latest.json
         uses: actions/download-artifact@v8
         with:
           name: latest-json
-          path: site
+          path: release-manifest
+
+      - name: Préparer le site complet
+        run: |
+          mkdir -p site
+          cp -R website/. site/
+          cp release-manifest/latest.json site/latest.json
+          test -f site/index.html
+          test -f site/latest.json
 
       - name: Configurer Pages
         uses: actions/configure-pages@v5

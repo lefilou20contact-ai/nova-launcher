@@ -1,7 +1,7 @@
 
 <script lang="ts">
   import { onMount } from 'svelte';
-
+  import sourcesConfig from '../../config/nova-sources.json';
   import {
     scanNovaSources,
     visibleInAdmin,
@@ -10,10 +10,9 @@
     type NovaRegistryEntry
   } from './manifestRegistry';
 
-  const repositories = [
-    'lefilou20contact-ai/plume-launcher',
-    'lefilou20contact-ai/astra-echos'
-  ];
+  export let showLibrary = true;
+
+  const repositories: string[] = sourcesConfig.repositories;
 
   let entries: NovaRegistryEntry[] = [];
   let loading = false;
@@ -105,6 +104,7 @@
     <p class="sources-empty">Chargement des dépôts…</p>
   {/if}
 
+  {#if showLibrary}
   <h3>Bibliothèque</h3>
 
   {#if libraryEntries.length === 0}
@@ -116,7 +116,14 @@
       {#each libraryEntries as entry (entry.manifest.id)}
         <article class="source-card">
           <div class="source-card-top">
-            <h4>{entry.manifest.name}</h4>
+            <div class="source-identity">
+              {#if entry.manifest.iconUrl}
+                <img class="source-icon" src={entry.manifest.iconUrl} alt={`Icône de ${entry.manifest.name}`} />
+              {:else}
+                <span class="source-icon-placeholder">◇</span>
+              {/if}
+              <h4>{entry.manifest.name}</h4>
+            </div>
             <span class="source-status">
               {statusLabel(entry)}
             </span>
@@ -182,6 +189,8 @@
     </div>
   {/if}
 
+  {/if}
+
   <h3 class="admin-heading">
     Administration — projets internes
   </h3>
@@ -201,7 +210,14 @@
       {#each adminEntries as entry (entry.manifest.id)}
         <article class="source-card admin-card">
           <div class="source-card-top">
-            <h4>{entry.manifest.name}</h4>
+            <div class="source-identity">
+              {#if entry.manifest.iconUrl}
+                <img class="source-icon" src={entry.manifest.iconUrl} alt={`Icône de ${entry.manifest.name}`} />
+              {:else}
+                <span class="source-icon-placeholder">◇</span>
+              {/if}
+              <h4>{entry.manifest.name}</h4>
+            </div>
             <span class="admin-status">
               {statusLabel(entry)}
             </span>
@@ -379,6 +395,30 @@
     margin: 0;
     font-size: 1rem;
     overflow-wrap: anywhere;
+  }
+
+  .source-identity {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .source-icon,
+  .source-icon-placeholder {
+    width: 38px;
+    height: 38px;
+    flex: 0 0 38px;
+    border-radius: 10px;
+    object-fit: cover;
+    background: rgba(112,213,234,.1);
+  }
+
+  .source-icon-placeholder {
+    display: grid;
+    place-items: center;
+    color: #83dceb;
+    font-size: 1.3rem;
   }
 
   .source-card p {

@@ -1,41 +1,43 @@
-# Pack d'améliorations NOVA — raccordement des dépôts GitHub
+NOVA Launcher 0.3.0 — archive complète du projet
 
-Ce pack complète le dépôt `lefilou20contact-ai/nova-launcher` actuellement consulté.
-Il ajoute un composant Svelte qui utilise le module existant `src/lib/manifestRegistry.ts`.
+1. Décompresse l’archive et ouvre le dossier racine dans VSCodium.
+2. Pour lancer uniquement l’aperçu web (Node.js 22 requis) :
+   npm ci
+   npm run dev
 
-## Installation
+COMPILATION
+La compilation des installateurs est exclusivement réalisée par GitHub Actions.
+Ne lance pas cargo build, cargo check ou npm run tauri build sur ton ordinateur.
 
-1. Fais une copie de sauvegarde de ton dossier `nova-launcher`.
-2. Décompresse ce ZIP dans la racine du projet, en conservant les dossiers.
-3. Vérifie que le dépôt contient déjà `src/lib/manifestRegistry.ts`. Ce module est présent dans la version du dépôt consultée le 5 décembre 2026.
-4. Dans `src/App.svelte`, ajoute en haut du fichier :
+Pour produire les artefacts de test, pousse les modifications sur main :
+- GitHub > Actions > CI > exécution liée au push ;
+- les fichiers apparaissent dans les artefacts du workflow après réussite.
 
-   `import NovaSourcesPanel from './lib/NovaSourcesPanel.svelte';`
+Pour publier une version :
+- vérifie que package.json, package-lock.json, src-tauri/Cargo.toml,
+  src-tauri/Cargo.lock et src-tauri/tauri.conf.json ont la même version ;
+- crée un tag vX.Y.Z correspondant ;
+- pousse ce tag sur GitHub.
 
-5. Dans le bloc `<main>`, ajoute `<NovaSourcesPanel />` à l'endroit où tu veux afficher les projets connectés, par exemple juste après le `<header>`.
+GitHub Actions construit :
+- Linux x86_64 : .deb et .AppImage ;
+- Windows x64 : .exe (NSIS) et .msi ;
+- macOS : .dmg pour Apple Silicon et Intel.
 
-6. Lance les vérifications :
+SUPABASE
+- Projet NOVA : frhhtqjgkuhukzxswpro.
+- Le bot Discord utilise un autre projet : ne pas le modifier.
+- Définir VITE_SUPABASE_URL et VITE_SUPABASE_ANON_KEY dans les variables
+  GitHub Actions du dépôt. Ne jamais exposer une clé service_role.
+- Exécuter supabase/nova-presence.sql dans le projet NOVA.
 
-   ```bash
-   npm install
-   npm run check
-   npm run build
-   ```
+PUBLICATION DU SITE
+Activer GitHub Pages avec la source GitHub Actions. Le workflow deploy-website.yml
+publie le dossier website après modification de ses fichiers.
 
-## Ce que ce pack ajoute
-
-- Lecture des manifests GitHub via le module `manifestRegistry.ts` déjà présent.
-- Affichage de Plume Launcher dans la section Bibliothèque si son manifeste est valide et si une release existe.
-- Affichage d'Astra Echos dans une section Administration distincte si son manifeste est marqué `visibility: "admin"`.
-- Affichage de la dernière version, du lien de release et des fichiers publiés.
-- Bouton d'actualisation et messages d'état.
-
-## Limites à connaître
-
-- Ce composant affiche les assets GitHub mais ne les installe pas automatiquement.
-- L'installation actuelle du backend NOVA prend en charge les archives ZIP, pas les paquets `.deb` ou `.AppImage`.
-- La section Administration est un filtre d'affichage, pas une authentification sécurisée. Toute personne pouvant modifier le client peut contourner ce filtre.
-- Le nombre d'utilisateurs actuellement connectés n'est pas fourni par GitHub Releases et n'est pas implémenté.
-- Le composant n'a pas été compilé dans cet environnement. Il faut donc exécuter `npm run check` et `npm run build` sur le projet avant de considérer l'amélioration comme validée.
-
-Ne remplace pas `src/App.svelte` par un fichier de ce pack : il est conçu pour être ajouté au projet actuel sans écraser ton interface existante.
+LIMITES À CONNAÎTRE
+- L’installation des applications externes ouvre leurs installateurs/téléchargements ;
+  NOVA ne les installe pas silencieusement.
+- Sous Linux, la mise à jour intégrée ouvre le téléchargement .deb ; l’installation
+  finale est faite par le gestionnaire de paquets.
+- Les workflows et les builds doivent être confirmés dans les journaux GitHub Actions.
