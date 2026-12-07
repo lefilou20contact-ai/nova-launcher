@@ -2,6 +2,7 @@
 <script lang="ts">
   import { invoke, isTauri } from '@tauri-apps/api/core';
   import { readLibrary, saveLibrary } from './lib/games';
+  import NovaSourcesPanel from './lib/NovaSourcesPanel.svelte';
   import type { Game, CatalogItem } from './lib/types';
 
   type Page = 'home' | 'library' | 'discover' | 'projects' | 'downloads' | 'settings';
@@ -11,7 +12,7 @@
   let catalog: CatalogItem[] = [];
 
   let search = '';
-  let catalogUrl = 'https://example.com/nova/catalog.json';
+  let catalogUrl = 'https://lefilou20contact-ai.github.io/nova-launcher/catalog.json';
   let installRoot = '';
 
   let busy = '';
@@ -547,12 +548,7 @@
         </div>
       </section>
 
-      <div class="empty-card large">
-        <div class="empty-icon">◇</div>
-        <h3>Registre des projets</h3>
-        <p>Le registre GitHub est présent dans le projet, mais son affichage n'est pas encore relié à cette page.</p>
-        <p class="muted">La prochaine intégration devra afficher les projets marqués « admin » dans leurs manifestes.</p>
-      </div>
+      <NovaSourcesPanel />
 
     {:else if page === 'downloads'}
 
