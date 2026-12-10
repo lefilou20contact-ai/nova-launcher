@@ -1,4 +1,3 @@
-
 export type NovaVisibility = 'library' | 'admin';
 
 export type NovaManifest = {
@@ -153,7 +152,7 @@ function validateManifest(
 
   if (
     typeof manifest.id !== 'string' ||
-    !/^[a-z0-9][a-z0-9-]*$/.test(manifest.id)
+    /^[a-z0-9][a-z0-9-]*$/.test(manifest.id) === false
   ) {
     throw new Error('Identifiant de projet invalide.');
   }
@@ -287,12 +286,13 @@ function createAssetList(
 async function scanRepository(
   repository: string
 ): Promise<NovaRegistryEntry> {
-  let manifest: NovaManifest;
+  let manifest: NovaManifest = placeholderManifest(repository);
 
   // Étape 1 : vérifier le dépôt. Si l'API GitHub est temporairement
   // indisponible (notamment limite de requêtes), une source connue peut
   // continuer avec son manifeste de secours et son endpoint de release.
   let defaultBranch = '';
+
   try {
     const repo = await getJson<GitHubRepository>(
       `${API}/repos/${repository}`
@@ -342,10 +342,8 @@ async function scanRepository(
         );
       }
     } else {
-      let rawManifest: unknown;
-
       try {
-        rawManifest = await response.json();
+        const rawManifest: unknown = await response.json();
         manifest = validateManifest(rawManifest, repository);
       } catch (error) {
         return createEntry(
