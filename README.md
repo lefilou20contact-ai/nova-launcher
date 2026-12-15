@@ -11,7 +11,7 @@ NOVA est un launcher de jeux léger basé sur Tauri 2 et Svelte 5. Le projet est
 - Installation ZIP avec contrôle des chemins, limite de téléchargement de 1 Gio et extraction limitée à 2 Gio.
 - Mise à jour d'un jeu avec installation dans un dossier temporaire puis remplacement de l'ancienne version, pour ne pas effacer l'installation précédente avant validation de la nouvelle.
 - Réglage de manette par jeu : lancement direct ou lancement via Steam `-applaunch` avec un AppID Steam.
-- Registre GitHub piloté par `config/nova-sources.json` : Plume Launcher est détecté depuis son manifeste `nova-app.json`, puis ses releases et installateurs sont affichés dans la bibliothèque et dans Découvrir. Les formats `.deb` et `.AppImage` de Plume sont conservés.
+- Catalogue dynamique piloté par `config/nova-sources.json` : les manifestes `nova-app.json` et les releases GitHub sont lus à l'ouverture (recherche, catégories, filtres, repli hors ligne). Sous Linux, Plume s'installe en `.deb` (AppImage en secours), avec progression, vérification et lancement. Voir `docs/CATALOGUE.md`.
 - Icônes de projets via le champ facultatif `iconUrl` dans `nova-app.json`.
 - Compteur facultatif de sessions actives avec Supabase, basé sur un identifiant UUID aléatoire et un consentement local explicite. Une session est dite active si son dernier signal date de moins de 5 minutes.
 - Vérification des mises à jour NOVA via `https://lefilou20contact-ai.github.io/nova-launcher/latest.json`.
@@ -24,7 +24,7 @@ npm ci
 npm run dev
 ```
 
-L'aperçu navigateur permet de vérifier l'interface et de manipuler une bibliothèque locale de démonstration. Le lancement réel des jeux, l'installation du catalogue et les mises à jour nécessitent l'application Tauri.
+L'aperçu navigateur permet de vérifier l'interface et de manipuler une bibliothèque locale de démonstration, et de consulter le catalogue (téléchargement seulement). Le lancement réel des jeux, l'installation depuis le catalogue et les mises à jour nécessitent l'application Tauri.
 
 ## Développement et compilation
 
@@ -104,3 +104,9 @@ Le réglage **Steam Input** est propre à chaque jeu et lance le jeu avec `steam
 - La zone « Administration » est une séparation d'affichage, pas une authentification ni une protection d'accès.
 - NOVA AI reste reportée.
 - Les builds de release visent Linux `.deb`/`.AppImage`, Windows `.exe`/`.msi` et macOS `.dmg` ; le workflow doit être validé sur GitHub Actions après intégration.
+
+
+## Administration et manette
+
+- Configuration de l'espace propriétaire et des administrateurs : [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
+- Mapping du joystick gauche vers ZQSD, WASD ou flèches : [docs/MANETTE.md](docs/MANETTE.md).

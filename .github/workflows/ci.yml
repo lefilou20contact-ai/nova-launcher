@@ -54,6 +54,20 @@ jobs:
       - name: Vérifier la cohérence des versions
         run: node scripts/check-versions.mjs
 
+      - name: Tester la logique du catalogue
+        run: npm run test:catalog
+
+      - name: Vérifier la cohérence config/nova-sources.json ⇄ website/catalog.json
+        run: npm run check:catalog
+
+      # Lecture réelle des sources (manifeste + releases). Réseau : un échec ponctuel avertit sans bloquer.
+      - name: Vérifier les sources en ligne
+        continue-on-error: true
+        env:
+          NOVA_LIVE: "1"
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node --experimental-strip-types --test --test-name-pattern=LIVE scripts/catalog.test.mjs
+
       - name: Vérifier Svelte et TypeScript (svelte-check)
         run: npm run check
 
@@ -95,6 +109,9 @@ jobs:
           key: lint
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
+      - name: Mettre à jour Cargo.lock sans recompiler
+        run: cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
+
       # tauri::generate_context! exige que "frontendDist" (../dist) existe à la compilation.
       # Pour une simple analyse, un dossier factice suffit : inutile d'attendre le frontend.
       - name: Créer un frontendDist factice
@@ -119,6 +136,10 @@ jobs:
       - name: Analyser (cargo clippy)
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets
 
+      # Tests unitaires de l'installation (validation d'URL, AppImage, téléchargement vérifié, etc.).
+      - name: Tester (cargo test)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+
   # ---------------------------------------------------------------------------
   # Pull requests seulement : la compilation Rust doit passer aussi sous Windows et macOS.
   # (Sur main, les bundles compilent déjà ces systèmes : pas de doublon.)
@@ -138,6 +159,10 @@ jobs:
 
       - name: Installer Rust
         uses: dtolnay/rust-toolchain@stable
+
+      - name: Mettre à jour Cargo.lock sans recompiler
+        shell: bash
+        run: cargo metadata --format-version 1 --manifest-path src-tauri/Cargo.toml > /dev/null
 
       - name: Cache Rust
         uses: Swatinem/rust-cache@v2

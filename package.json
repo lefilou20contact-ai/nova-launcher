@@ -7,7 +7,10 @@
     "dev": "vite",
     "build": "svelte-check --tsconfig ./tsconfig.json && vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "test:catalog": "node --experimental-strip-types --test scripts/catalog.test.mjs",
+    "check:catalog": "node --experimental-strip-types scripts/check-catalog.mjs",
+    "catalog:build": "node --experimental-strip-types scripts/build-catalog.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.13.0"

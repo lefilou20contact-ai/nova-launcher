@@ -7,7 +7,13 @@ on:
       - main
     paths:
       - "website/**"
+      - "config/nova-sources.json"
+      - "src/lib/catalog/**"
+      - "scripts/build-catalog.mjs"
       - ".github/workflows/deploy-website.yml"
+  # Le catalogue reflète les releases des dépôts sources : on le régénère chaque jour.
+  schedule:
+    - cron: "17 5 * * *"
   workflow_dispatch:
 
 permissions:
@@ -29,6 +35,21 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      # Même code que l'application (src/lib/catalog). Échec d'une source = pas de déploiement :
+      # le catalogue précédemment publié reste en ligne plutôt que d'être remplacé par des données partielles.
+      - name: Générer website/catalog.json depuis les sources
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/build-catalog.mjs
+
+      - name: Vérifier la cohérence du catalogue généré
+        run: node scripts/check-catalog.mjs --strict
 
       - name: Verify website
         run: |

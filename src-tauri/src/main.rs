@@ -1,6 +1,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod install_core;
+mod installer;
+mod gamepad;
+
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -31,6 +35,8 @@ struct Game {
     controller_mode: Option<String>,
     #[serde(default)]
     steam_app_id: Option<String>,
+    #[serde(default)]
+    controller_layout: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -210,6 +216,7 @@ fn add_game(app: AppHandle, input: NewGame) -> Result<Game, String> {
         description: None,
         controller_mode: None,
         steam_app_id: None,
+        controller_layout: None,
     };
 
     let mut all = load_games(&app)?;
@@ -269,8 +276,12 @@ fn launch_game(app: AppHandle, id: Uuid) -> Result<(), String> {
         command.current_dir(parent);
     }
 
-    command.spawn().map(|_| ())
-        .map_err(|e| format!("Lancement impossible : {e}"))
+    let child = command.spawn().map_err(|e| format!("Lancement impossible : {e}"))?;
+    if game.controller_mode.as_deref() == Some("keyboard-map") {
+        let layout = game.controller_layout.as_deref().unwrap_or("zqsd").to_string();
+        std::thread::spawn(move || gamepad::run_keyboard_mapping(child, layout));
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -279,9 +290,14 @@ fn save_game_controller_settings(
     id: Uuid,
     mode: String,
     steam_app_id: Option<String>,
+    controller_layout: Option<String>,
 ) -> Result<(), String> {
-    if mode != "default" && mode != "steam-input" {
+    if mode != "default" && mode != "steam-input" && mode != "keyboard-map" {
         return Err("Mode de manette non reconnu.".into());
+    }
+    let layout = controller_layout.as_deref().unwrap_or("zqsd");
+    if !["zqsd", "wasd", "arrows"].contains(&layout) {
+        return Err("Disposition de touches invalide.".into());
     }
 
     if mode == "steam-input" {
@@ -298,6 +314,11 @@ fn save_game_controller_settings(
     game.controller_mode = Some(mode.clone());
     game.steam_app_id = if mode == "steam-input" {
         steam_app_id.map(|value| value.trim().to_string())
+    } else {
+        None
+    };
+    game.controller_layout = if mode == "keyboard-map" {
+        Some(layout.to_string())
     } else {
         None
     };
@@ -534,6 +555,7 @@ fn install_game(app: AppHandle, item: CatalogItem) -> Result<Game, String> {
         description: Some(item.description),
         controller_mode: None,
         steam_app_id: None,
+        controller_layout: None,
     };
 
     let mut all = load_games(&app)?;
@@ -664,7 +686,12 @@ fn main() {
             install_game,
             check_nova_update,
             open_nova_update_download,
-            open_external_url
+            open_external_url,
+            installer::get_platform_info,
+            installer::install_app,
+            installer::cancel_install,
+            installer::list_installed_apps,
+            installer::launch_installed_app
         ])
         .run(tauri::generate_context!())
         .expect("Impossible de démarrer NOVA Launcher");

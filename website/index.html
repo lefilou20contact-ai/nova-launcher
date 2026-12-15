@@ -63,12 +63,15 @@
         <div><p class="eyebrow">PROJETS</p><h2>À découvrir</h2></div>
         <a class="text-link" href="https://github.com/lefilou20contact-ai" target="_blank" rel="noopener">Voir les dépôts GitHub ↗</a>
       </div>
+      <input id="catalog-search" class="catalog-search" type="search" placeholder="Rechercher une application…" aria-label="Rechercher dans le catalogue" hidden>
+      <div id="catalog-list">
       <article class="project-card">
         <div class="project-symbol">P</div>
         <div class="project-info"><span class="tag">PROJET COMMUNAUTAIRE</span><h3>Plume Launcher</h3><p>Un projet associé à l'écosystème NOVA. Consulte son dépôt pour connaître son état, ses versions et ses instructions.</p></div>
         <a class="button button-outline" href="https://github.com/lefilou20contact-ai/plume-launcher" target="_blank" rel="noopener">Voir le projet ↗</a>
       </article>
-      <p class="catalog-note">Le catalogue sera alimenté par les manifestes du launcher. Les projets non publiés ne sont pas affichés ici.</p>
+      </div>
+      <p class="catalog-note" id="catalog-note">Le catalogue est lu depuis <code>catalog.json</code>, généré à partir des manifestes <code>nova-app.json</code> des dépôts déclarés. Les projets non publiés ne sont pas affichés ici.</p>
     </section>
 
     <section class="section download-section" id="downloads">

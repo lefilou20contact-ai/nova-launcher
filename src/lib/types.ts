@@ -1,4 +1,4 @@
-export type ControllerMode = 'default' | 'steam-input';
+export type ControllerMode = 'default' | 'steam-input' | 'keyboard-map';
 
 export type Game = {
   id: string;
@@ -14,6 +14,7 @@ export type Game = {
   description?: string;
   controllerMode?: ControllerMode;
   steamAppId?: string;
+  controllerLayout?: 'zqsd' | 'wasd' | 'arrows';
 };
 
 export type CatalogItem = {

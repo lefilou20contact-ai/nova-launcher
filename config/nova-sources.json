@@ -1,8 +1,14 @@
 {
-  "repositories": [
-    "lefilou20contact-ai/plume-launcher"
-  ],
-  "notes": {
-    "plume-launcher": "Application disponible dans la bibliothèque NOVA."
-  }
+  "schemaVersion": 2,
+  "snapshotUrl": "https://lefilou20contact-ai.github.io/nova-launcher/catalog.json",
+  "sources": [
+    {
+      "id": "plume-launcher",
+      "type": "github-repo",
+      "repository": "lefilou20contact-ai/plume-launcher",
+      "enabled": true,
+      "category": "Jeux",
+      "note": "Launcher Minecraft. Installation Linux : .deb en priorité, AppImage en solution de secours (déclarés dans son nova-app.json)."
+    }
+  ]
 }

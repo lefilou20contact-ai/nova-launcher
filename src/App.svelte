@@ -3,12 +3,16 @@
   import { readLibrary, saveLibrary } from './lib/games';
   import type { Game, CatalogItem, ControllerMode } from './lib/types';
   import NovaSourcesPanel from './lib/NovaSourcesPanel.svelte';
-  import NovaLibraryProjects from './lib/NovaLibraryProjects.svelte';
+  import NovaCatalog from './lib/catalog/NovaCatalog.svelte';
+  import NovaInstalled from './lib/catalog/NovaInstalled.svelte';
+  import NovaDownloads from './lib/NovaDownloads.svelte';
+  import { catalog as novaCatalog } from './lib/catalog/store.svelte.ts';
   import NovaPresencePanel from './lib/NovaPresencePanel.svelte';
   import NovaUpdatePanel from './lib/NovaUpdatePanel.svelte';
   import NovaUpdateNotice from './lib/NovaUpdateNotice.svelte';
+  import NovaAdminPanel from './lib/NovaAdminPanel.svelte';
 
-  type Page = 'home' | 'library' | 'discover' | 'projects' | 'downloads' | 'settings';
+  type Page = 'home' | 'library' | 'discover' | 'projects' | 'downloads' | 'settings' | 'admin';
 
   let page: Page = 'home';
   let games: Game[] = readLibrary();
@@ -34,14 +38,21 @@
   let controllerGame: Game | null = null;
   let controllerMode: ControllerMode = 'default';
   let steamAppId = '';
+  let controllerLayout: 'zqsd' | 'wasd' | 'arrows' = 'zqsd';
 
   $: filteredGames = games.filter(game =>
     game.title.toLowerCase().includes(search.toLowerCase())
   );
 
-  $: filteredCatalog = catalog.filter(item =>
-    item.title.toLowerCase().includes(search.toLowerCase())
-  );
+  // Jeux ZIP du catalogue distant (ancien format `games`). Les ids déjà fournis par une application GitHub
+  // sont masqués pour éviter les doublons. Fonction appelée depuis le gabarit pour rester réactive.
+  function legacyItems(): CatalogItem[] {
+    const q = search.toLowerCase();
+    return catalog.filter(item =>
+      item.title.toLowerCase().includes(q) &&
+      !novaCatalog.apps.some(app => app.id === item.id)
+    );
+  }
 
   async function init() {
     try {
@@ -147,6 +158,7 @@
     controllerGame = game;
     controllerMode = game.controllerMode || 'default';
     steamAppId = game.steamAppId || '';
+    controllerLayout = game.controllerLayout || 'zqsd';
     controllerOpen = true;
   }
 
@@ -163,11 +175,12 @@
         await invoke('save_game_controller_settings', {
           id: controllerGame.id,
           mode: controllerMode,
-          steamAppId: steamAppId.trim() || null
+          steamAppId: steamAppId.trim() || null,
+          controllerLayout
         });
       } else {
         games = games.map(game => game.id === controllerGame?.id
-          ? { ...game, controllerMode, steamAppId: steamAppId.trim() || undefined }
+          ? { ...game, controllerMode, steamAppId: steamAppId.trim() || undefined, controllerLayout }
           : game);
         saveLibrary(games);
       }
@@ -180,22 +193,23 @@
     }
   }
 
-  async function loadCatalog() {
+  // `silent` : chargement automatique à l'ouverture de « Découvrir » (catalogue ZIP optionnel : pas de bannière).
+  async function loadCatalog(silent = false) {
     if (!isNative) {
-      showError('Le catalogue distant nécessite la version bureau.');
+      if (!silent) showError('Le catalogue de jeux ZIP nécessite la version bureau.');
       return;
     }
     if (!catalogUrl.trim()) {
-      showError('Veuillez renseigner une URL de catalogue.');
+      if (!silent) showError('Veuillez renseigner une URL de catalogue.');
       return;
     }
 
     busy = 'catalog';
     try {
       catalog = await invoke<CatalogItem[]>('fetch_catalog', { url: catalogUrl });
-      showNotice(`${catalog.length} jeu(x) trouvé(s).`);
+      if (!silent) showNotice(`${catalog.length} jeu(x) ZIP trouvé(s).`);
     } catch (e) {
-      showError(e);
+      if (!silent) showError(e);
     } finally {
       busy = '';
     }
@@ -237,7 +251,7 @@
   function navigate(target: Page) {
     page = target;
     search = '';
-    if (target === 'discover' && catalog.length === 0 && catalogUrl) void loadCatalog();
+    if (target === 'discover' && catalog.length === 0 && catalogUrl) void loadCatalog(true);
   }
 
   function gameImage(game: Game): string | undefined {
@@ -274,6 +288,7 @@
       <span class="nav-heading">NOVA</span>
       <button class:active={page === 'projects'} onclick={() => navigate('projects')}><span class="nav-icon">◇</span><span>Projets NOVA</span></button>
       <button class:active={page === 'downloads'} onclick={() => navigate('downloads')}><span class="nav-icon">↓</span><span>Téléchargements</span></button>
+      <button class:active={page === 'admin'} onclick={() => navigate('admin')}><span class="nav-icon">♙</span><span>Administration</span></button>
     </div>
 
     <div class="sidebar-bottom">
@@ -290,7 +305,7 @@
   <main class="main-content">
     <header class="topbar">
       <div class="breadcrumb"><span>NOVA</span><span class="breadcrumb-separator">/</span><strong>
-        {#if page === 'home'}Accueil{:else if page === 'library'}Bibliothèque{:else if page === 'discover'}Découvrir{:else if page === 'projects'}Projets NOVA{:else if page === 'downloads'}Téléchargements{:else}Paramètres{/if}
+        {#if page === 'home'}Accueil{:else if page === 'library'}Bibliothèque{:else if page === 'discover'}Découvrir{:else if page === 'projects'}Projets NOVA{:else if page === 'downloads'}Téléchargements{:else if page === 'admin'}Administration{:else}Paramètres{/if}
       </strong></div>
       <div class="topbar-right">
         <span class:connected={isNative} class="connection-status"><span class="status-dot"></span>{isNative ? 'Application bureau' : 'Aperçu navigateur'}</span>
@@ -361,45 +376,50 @@
                   <button class="controller-button" title="Paramètres de manette" onclick={() => openControllerSettings(game)}>⌘</button>
                   <button class="remove-button" title="Retirer" onclick={() => removeGame(game)}>···</button>
                 </div>
-                {#if game.controllerMode === 'steam-input'}<small class="controller-label">Steam Input · AppID {game.steamAppId}</small>{:else}<small class="controller-label">Manette : réglage par défaut</small>{/if}
+                {#if game.controllerMode === 'steam-input'}<small class="controller-label">Steam Input · AppID {game.steamAppId}</small>{:else if game.controllerMode === 'keyboard-map'}<small class="controller-label">Joystick → {game.controllerLayout?.toUpperCase() || 'ZQSD'}</small>{:else}<small class="controller-label">Manette : réglage par défaut</small>{/if}
               </div>
             </article>
           {/each}
         </div>
       {/if}
-      <NovaLibraryProjects />
+      <NovaInstalled />
 
     {:else if page === 'discover'}
-      <section class="page-heading"><div><span class="eyebrow">EXPLORATION</span><h1>Découvrir</h1><p>Explorez les jeux et les applications compatibles NOVA.</p></div><button class="secondary-button" disabled={busy === 'catalog'} onclick={loadCatalog}>{busy === 'catalog' ? 'Chargement…' : '↻ Actualiser'}</button></section>
-      <div class="toolbar"><input bind:value={search} placeholder="Rechercher un jeu…" /><span>{filteredCatalog.length} résultat(s)</span></div>
-      {#if filteredCatalog.length === 0}
-        <div class="empty-card large"><div class="empty-icon">⌕</div><h3>Aucun jeu dans le catalogue</h3><p>Les applications publiées avec un manifeste NOVA sont affichées ci-dessous.</p></div>
-      {:else}
-        <div class="game-grid">
-          {#each filteredCatalog as item (item.id)}
-            <article class="game-card">
-              <div class="game-cover">{#if catalogImage(item)}<img src={catalogImage(item)} alt={`Icône de ${item.title}`} />{:else}<span>✦</span>{/if}</div>
-              <div class="game-info"><h3>{item.title}</h3><p>Version {item.version}</p><p class="catalog-description">{item.description}</p><button class="play-button full" disabled={busy === item.id} onclick={() => installItem(item)}>{busy === item.id ? 'Installation…' : 'Télécharger / Installer'}</button></div>
-            </article>
-          {/each}
-        </div>
+      <section class="page-heading"><div><span class="eyebrow">EXPLORATION</span><h1>Découvrir</h1><p>Installez des applications et des jeux publiés par les sources NOVA.</p></div></section>
+      <NovaCatalog bind:query={search} />
+
+      {#if legacyItems().length > 0}
+        <section class="section-block">
+          <div class="section-title"><div><span class="eyebrow">CATALOGUE DISTANT</span><h2>Jeux en archive ZIP</h2></div><button class="secondary-button" disabled={busy === 'catalog'} onclick={() => loadCatalog()}>{busy === 'catalog' ? 'Chargement…' : '↻ Actualiser'}</button></div>
+          <div class="game-grid">
+            {#each legacyItems() as item (item.id)}
+              <article class="game-card">
+                <div class="game-cover">{#if catalogImage(item)}<img src={catalogImage(item)} alt={`Icône de ${item.title}`} />{:else}<span>✦</span>{/if}</div>
+                <div class="game-info"><h3>{item.title}</h3><p>Version {item.version}</p><p class="catalog-description">{item.description}</p><button class="play-button full" disabled={busy === item.id} onclick={() => installItem(item)}>{busy === item.id ? 'Installation…' : 'Télécharger / Installer'}</button></div>
+              </article>
+            {/each}
+          </div>
+        </section>
       {/if}
-      <NovaLibraryProjects />
 
     {:else if page === 'projects'}
       <section class="page-heading"><div><span class="eyebrow">ÉCOSYSTÈME NOVA</span><h1>Projets NOVA</h1><p>Les applications publiées avec un manifeste NOVA.</p></div></section>
       <NovaSourcesPanel />
 
     {:else if page === 'downloads'}
-      <section class="page-heading"><div><span class="eyebrow">TRANSFERTS</span><h1>Téléchargements</h1><p>Suivez vos installations depuis NOVA.</p></div></section>
-      <div class="empty-card large"><div class="empty-icon">↓</div><h3>Aucun téléchargement en cours</h3><p>Les installations actuelles sont traitées jusqu'à leur fin. La progression en direct n'est pas encore implémentée dans le backend.</p><button class="primary-button" onclick={() => navigate('discover')}>Explorer le catalogue</button></div>
+      <section class="page-heading"><div><span class="eyebrow">TRANSFERTS</span><h1>Téléchargements</h1><p>Progression réelle des installations lancées depuis NOVA.</p></div></section>
+      <NovaDownloads />
+
+    {:else if page === 'admin'}
+      <section class="page-heading"><div><span class="eyebrow">CONTRÔLE DES ACCÈS</span><h1>Administration</h1><p>Connexion et gestion des administrateurs NOVA.</p></div></section>
+      <NovaAdminPanel />
 
     {:else if page === 'settings'}
       <section class="page-heading"><div><span class="eyebrow">PERSONNALISATION</span><h1>Paramètres</h1><p>Configurez le fonctionnement de NOVA.</p></div></section>
 
       <section class="settings-card">
-        <div class="settings-title"><div class="settings-icon">⌕</div><div><h2>Catalogue</h2><p>Adresse du catalogue distant utilisé par NOVA.</p></div></div>
-        <label>URL du catalogue JSON<input bind:value={catalogUrl} placeholder="https://exemple.org/catalog.json" /></label>
+        <div class="settings-title"><div class="settings-icon">⌕</div><div><h2>Catalogue de jeux ZIP</h2><p>Les applications GitHub viennent de config/nova-sources.json ; cette adresse ne concerne que les jeux en archive ZIP.</p></div></div>
+        <label>URL du catalogue de jeux (archives ZIP)<input bind:value={catalogUrl} placeholder="https://exemple.org/catalog.json" /></label>
         <label>Dossier d'installation<input bind:value={installRoot} placeholder="Dossier de données NOVA par défaut" /></label>
         <button class="primary-button" onclick={saveSettings}>Enregistrer les paramètres</button>
       </section>
@@ -442,13 +462,23 @@
         <select bind:value={controllerMode}>
           <option value="default">Réglage par défaut du jeu / système</option>
           <option value="steam-input">Steam Input (jeu Steam uniquement)</option>
+          <option value="keyboard-map">Joystick gauche → touches clavier</option>
         </select>
       </label>
       {#if controllerMode === 'steam-input'}
         <label>Steam AppID<input bind:value={steamAppId} required inputmode="numeric" placeholder="Ex. 123456" /></label>
         <p class="modal-help">NOVA lancera ce jeu via Steam avec son AppID. Steam doit être installé et le jeu doit être présent dans ta bibliothèque Steam.</p>
+      {:else if controllerMode === 'keyboard-map'}
+        <label>Disposition du clavier
+          <select bind:value={controllerLayout}>
+            <option value="zqsd">ZQSD (clavier français)</option>
+            <option value="wasd">WASD</option>
+            <option value="arrows">Flèches directionnelles</option>
+          </select>
+        </label>
+        <p class="modal-help">Le joystick gauche simule les touches choisies, diagonales comprises. Branche la manette avant de lancer le jeu et garde le jeu au premier plan. La zone morte est réglée à 22 %.</p>
       {:else}
-        <p class="modal-help">NOVA lance le jeu directement. La prise en charge de la manette dépend du jeu, de Linux et des pilotes installés.</p>
+        <p class="modal-help">NOVA lance le jeu directement. La prise en charge de la manette dépend du jeu, du système et des pilotes installés.</p>
       {/if}
       <div class="modal-actions"><button type="button" class="secondary-button" onclick={() => controllerOpen = false}>Annuler</button><button class="primary-button">Enregistrer</button></div>
     </form>

@@ -1,5 +1,6 @@
 {
-  "version": 1,
-  "updated_at": "2026-12-07",
-  "games": []
+  "schemaVersion": 2,
+  "generatedAt": null,
+  "games": [],
+  "apps": []
 }

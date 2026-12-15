@@ -12,8 +12,8 @@
 ## Modules
 
 - `src/lib/games.ts` : bibliothèque de prévisualisation navigateur.
-- `src/lib/manifestRegistry.ts` : lecture et validation des manifestes des dépôts GitHub.
-- `src/lib/NovaLibraryProjects.svelte` : applications publiées pour la bibliothèque et leurs installateurs.
+- `src/lib/catalog/` : catalogue dynamique (`core.ts`, `github.ts` partagés avec les scripts ; `store.svelte.ts` ; `NovaCatalog`, `AppCard`, `NovaInstalled`). Voir `docs/CATALOGUE.md`.
+- `src-tauri/src/installer.rs` et `install_core.rs` : installation, suivi et lancement des applications du catalogue.
 - `src/lib/NovaSourcesPanel.svelte` : détail des projets et des publications GitHub.
 - `src/lib/presence.ts` et `NovaPresencePanel.svelte` : compteur de sessions actives Supabase, opt-in.
 - `NovaUpdateNotice.svelte` et `NovaUpdatePanel.svelte` : contrôle de version et téléchargement du paquet `.deb` sous Linux.
