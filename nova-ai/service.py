@@ -174,14 +174,14 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, {"error": "Source invalide."})
                 return
             DATA_DIR.mkdir(parents=True, exist_ok=True)
-            blocks = [part.strip() for part in training_text.split("\\n\\n") if part.strip()]
+            blocks = [part.strip() for part in training_text.split("\n\n") if part.strip()]
             if not blocks:
                 blocks = [training_text.strip()]
             with MEMORY_FILE.open("a", encoding="utf-8") as stream:
                 for block in blocks:
                     stream.write(json.dumps({
                         "categorie": category, "source": source, "texte": block
-                    }, ensure_ascii=False) + "\\n")
+                    }, ensure_ascii=False) + "\n")
             self._send(200, {"added": len(blocks), **memory_stats()})
             return
 
