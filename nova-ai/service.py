@@ -14,6 +14,9 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 import joblib
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.linear_model import LogisticRegression
+from sklearn.pipeline import make_pipeline
 
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("NOVA_AI_PORT", "8765"))
@@ -23,7 +26,8 @@ DATA_DIR = Path(os.environ.get(
 )).expanduser().resolve()
 MEMORY_FILE = DATA_DIR / "memoire_adaptative.jsonl"
 MODEL_FILE = DATA_DIR / "mini_routeur_ia.joblib"
-MAX_BODY = 16_384
+MAX_BODY = 262_144
+ALLOWED_CATEGORIES = {"OPTIMISATION_PC", "GUIDE_JEU", "DIAGNOSTIC_FPS", "CHAT_GENERAL"}
 ALLOWED_ORIGINS = {
     "http://localhost:5173",
     "http://127.0.0.1:5173",
@@ -137,7 +141,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._origin_allowed():
             self._send(403, {"error": "Origine non autorisée."})
             return
-        if urlparse(self.path).path != "/predict":
+        path = urlparse(self.path).path
+        if path not in {"/predict", "/ingest", "/train"}:
             self._send(404, {"error": "Route inconnue."})
             return
         try:
@@ -145,13 +150,85 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         if length <= 0 or length > MAX_BODY:
-            self._send(413, {"error": "Taille de requête invalide (16 Ko maximum)."})
+            self._send(413, {"error": "Taille de requête invalide (256 Ko maximum)."})
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send(400, {"error": "JSON invalide."})
             return
+        if path == "/ingest":
+            training_text = payload.get("text") if isinstance(payload, dict) else None
+            category = payload.get("category") if isinstance(payload, dict) else None
+            source = payload.get("source", "NOVA Admin") if isinstance(payload, dict) else "NOVA Admin"
+            if not isinstance(training_text, str) or not training_text.strip():
+                self._send(400, {"error": "Le champ text est obligatoire."})
+                return
+            if len(training_text) > 200_000:
+                self._send(413, {"error": "Texte limité à 200 000 caractères."})
+                return
+            if category not in ALLOWED_CATEGORIES:
+                self._send(400, {"error": "Catégorie non autorisée."})
+                return
+            if not isinstance(source, str) or len(source) > 512:
+                self._send(400, {"error": "Source invalide."})
+                return
+            DATA_DIR.mkdir(parents=True, exist_ok=True)
+            blocks = [part.strip() for part in training_text.split("\\n\\n") if part.strip()]
+            if not blocks:
+                blocks = [training_text.strip()]
+            with MEMORY_FILE.open("a", encoding="utf-8") as stream:
+                for block in blocks:
+                    stream.write(json.dumps({
+                        "categorie": category, "source": source, "texte": block
+                    }, ensure_ascii=False) + "\\n")
+            self._send(200, {"added": len(blocks), **memory_stats()})
+            return
+
+        if path == "/train":
+            if not MEMORY_FILE.is_file():
+                self._send(409, {"error": "La mémoire est vide."})
+                return
+            texts: list[str] = []
+            labels: list[str] = []
+            try:
+                with MEMORY_FILE.open("r", encoding="utf-8") as stream:
+                    for line in stream:
+                        if not line.strip():
+                            continue
+                        item = json.loads(line)
+                        sample = item.get("texte")
+                        label = item.get("categorie")
+                        if isinstance(sample, str) and sample.strip() and label in ALLOWED_CATEGORIES:
+                            texts.append(sample)
+                            labels.append(label)
+            except (OSError, json.JSONDecodeError) as exc:
+                self._send(500, {"error": f"Lecture mémoire impossible : {exc}"})
+                return
+            if len(set(labels)) < 2:
+                self._send(409, {"error": "Il faut au moins deux catégories différentes pour entraîner le modèle."})
+                return
+            try:
+                model = make_pipeline(
+                    TfidfVectorizer(ngram_range=(1, 2)),
+                    LogisticRegression(max_iter=1000)
+                )
+                model.fit(texts, labels)
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
+                temporary = MODEL_FILE.with_suffix(".joblib.tmp")
+                joblib.dump(model, temporary)
+                os.replace(temporary, MODEL_FILE)
+                load_model()
+                self._send(200, {
+                    "trained": _model is not None,
+                    "training_entries": len(texts),
+                    "categories": sorted(set(labels)),
+                    "model_error": _model_error,
+                })
+            except Exception as exc:
+                self._send(500, {"error": f"Entraînement impossible : {type(exc).__name__}: {exc}"})
+            return
+
         text = payload.get("text") if isinstance(payload, dict) else None
         if not isinstance(text, str) or not text.strip():
             self._send(400, {"error": "Le champ text est obligatoire."})
