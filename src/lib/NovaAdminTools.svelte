@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { NovaPresencePanel } from './NovaPresencePanel.svelte';
+  import NovaPresencePanel from './NovaPresencePanel.svelte';
   import NovaUpdatePanel from './NovaUpdatePanel.svelte';
   import { listNovaProjects, saveNovaProject, deleteNovaProject, getNovaOverview, type NovaProject, type NovaOverview } from './admin';
   import { scanNovaSources, type NovaRegistryEntry } from './manifestRegistry';
 
+  import { onMount } from 'svelte';
   export let accessToken = '';
   let projects: NovaProject[] = [];
   let overview: NovaOverview | null = null;
@@ -68,7 +69,7 @@
     busy = false;
   }
 
-  $: void accessToken && projects.length === 0 && !busy && load();
+  onMount(() => { if (accessToken) void load(); });
 </script>
 
 <section class="control-center">
