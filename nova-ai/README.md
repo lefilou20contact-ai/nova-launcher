@@ -35,7 +35,7 @@ NOVA_AI_DATA_DIR="/chemin/vers/ton/dossier/ia" python nova-ai/service.py
 ```
 
 Dans NOVA Admin, ouvre « Laboratoire IA » et vérifie que le service est indiqué en ligne.
-Le service doit rester lancé pendant l'utilisation du panneau.
+Le service doit rester lancé pendant l'utilisation du panneau. Dans cette première bêta, il se lance séparément dans un terminal ; le démarrage automatique depuis NOVA et l'empaquetage du moteur Python dans l'installateur seront ajoutés dans une étape suivante.
 
 ## Confidentialité et sécurité
 
