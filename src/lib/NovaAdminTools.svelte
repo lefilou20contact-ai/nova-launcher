@@ -1,6 +1,7 @@
 <script lang="ts">
   import NovaPresencePanel from './NovaPresencePanel.svelte';
   import NovaUpdatePanel from './NovaUpdatePanel.svelte';
+  import NovaAiPanel from './NovaAiPanel.svelte';
   import { listNovaProjects, saveNovaProject, deleteNovaProject, getNovaOverview, type NovaProject, type NovaOverview } from './admin';
   import { scanNovaSources, type NovaRegistryEntry } from './manifestRegistry';
 
@@ -135,6 +136,10 @@
       <article class="project-row"><div><strong>{project.repository}</strong><small>Projet interne · {project.enabled ? 'Actif' : 'Désactivé'}</small></div><button class="secondary-button" disabled={busy} onclick={() => scanRepo(project.repository)}>Tester le manifeste</button></article>
     {/each}
     <button class="secondary-button" disabled={busy} onclick={runDiagnostics}>Lancer les diagnostics NOVA</button>
+  </section>
+
+  <section class="tool-card">
+    <NovaAiPanel />
   </section>
 
   <section class="tool-card">
