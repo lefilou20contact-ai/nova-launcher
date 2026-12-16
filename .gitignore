@@ -2,3 +2,14 @@ node_modules/
 dist/
 src-tauri/target/
 .env
+
+# Local NOVA AI data and Python environments
+.venv/
+**/.venv/
+__pycache__/
+*.py[cod]
+# Keep trained models, user memory and local settings out of Git
+ia/
+**/memoire_adaptative.jsonl
+**/mini_routeur_ia.joblib
+**/config_ia.json
