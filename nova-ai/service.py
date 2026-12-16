@@ -150,7 +150,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             length = 0
         if length <= 0 or length > MAX_BODY:
-            self._send(413, {"error": "Taille de requête invalide (256 Ko maximum)."})
+            self._send(413, {"error": "Taille de requête invalide (1 Mo maximum)."})
             return
         try:
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
