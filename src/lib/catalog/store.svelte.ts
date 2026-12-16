@@ -24,7 +24,30 @@ import type {
   SourceReport
 } from './types.ts';
 
-export const sourcesConfig = parseSourcesConfig(sourcesRaw);
+export let sourcesConfig = parseSourcesConfig(sourcesRaw);
+
+async function loadManagedSources(): Promise<void> {
+  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\\/$/, '');
+  const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
+  if (!url || !key) return;
+  try {
+    const response = await fetch(`${url}/rest/v1/nova_projects?select=repository,enabled,category,note&order=repository.asc`, {
+      headers: { apikey: key, Accept: 'application/json' },
+      signal: AbortSignal.timeout(10000)
+    });
+    if (!response.ok) return;
+    const rows = await response.json() as Array<{repository:string;enabled:boolean;category:string;note:string}>;
+    if (!Array.isArray(rows) || rows.length === 0) return;
+    const sources = rows.map((row) => ({
+      id: row.repository.split('/')[1].toLowerCase().replace(/[^a-z0-9-]+/g, '-'),
+      type: 'github-repo', repository: row.repository, enabled: row.enabled,
+      category: row.category, note: row.note
+    }));
+    sourcesConfig = parseSourcesConfig({ schemaVersion: 2, snapshotUrl: 'https://lefilou20contact-ai.github.io/nova-launcher/catalog.json', sources });
+  } catch {
+    // La configuration embarquée reste utilisable si Supabase est momentanément indisponible.
+  }
+}
 
 export type InstalledApp = {
   id: string;
@@ -170,6 +193,7 @@ async function pool<T, R>(items: T[], size: number, fn: (item: T) => Promise<R>)
 /** Lit toutes les sources. `force` ignore le cache récent. Ne lève jamais. */
 export async function refreshCatalog(force = false): Promise<void> {
   if (catalog.loading) return;
+  await loadManagedSources();
   const cache = readCache();
   if (!force && cache && Date.now() - cache.savedAt < CACHE_TTL_MS && catalog.apps.length === 0) {
     const cached = cache.apps.flatMap((a) => {
