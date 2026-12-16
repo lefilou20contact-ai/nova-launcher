@@ -5,7 +5,10 @@ Il écoute uniquement sur `127.0.0.1` et fournit :
 
 - `GET /health` : état du service, du modèle et de la mémoire ;
 - `GET /stats` : statistiques agrégées de la mémoire ;
-- `POST /predict` : classification d'un texte ;\n- `POST /ingest` : ajoute un exemple classé à la mémoire locale ;\n- `POST /train` : entraîne le modèle à partir de la mémoire locale ;\n- `POST /reload` : recharge un modèle que l'Atelier Linux vient de mettre à jour.
+- `POST /predict` : classification d'un texte ;
+- `POST /ingest` : ajoute un exemple classé à la mémoire locale ;
+- `POST /train` : entraîne le modèle à partir de la mémoire locale ;
+- `POST /reload` : recharge un modèle que l'Atelier Linux vient de mettre à jour.
 
 ## Lancer sous Linux
 
@@ -42,5 +45,7 @@ Le service doit rester lancé pendant l'utilisation du panneau.
 - Ne publie jamais `.venv`, `memoire_adaptative.jsonl` ou `mini_routeur_ia.joblib` dans Git.
 - Ne charge que des fichiers modèle que tu as créés et auxquels tu fais confiance : les fichiers joblib/pickle ne sont pas sûrs s'ils proviennent d'une source inconnue.
 
-Le panneau NOVA Admin reprend les fonctions essentielles de l'Atelier (ajout d'exemples, entraînement et tests). L'application Tkinter d'origine reste utilisable séparément ; si elle entraîne le modèle, utilise « Recharger le modèle de l'Atelier Linux » dans NOVA Admin.\n\nCette bêta ne génère pas encore des réponses comme un grand modèle de langage.
+Le panneau NOVA Admin reprend les fonctions essentielles de l'Atelier (ajout d'exemples, entraînement et tests). L'application Tkinter d'origine reste utilisable séparément ; si elle entraîne le modèle, utilise « Recharger le modèle de l'Atelier Linux » dans NOVA Admin.
+
+Cette bêta ne génère pas encore des réponses comme un grand modèle de langage.
 Elle expose le classificateur TF-IDF / régression logistique déjà présent dans l'Atelier IA.
