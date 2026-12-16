@@ -27,7 +27,7 @@ import type {
 export let sourcesConfig = parseSourcesConfig(sourcesRaw);
 
 async function loadManagedSources(): Promise<void> {
-  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\\/$/, '');
+  const url = (import.meta.env.VITE_SUPABASE_URL as string | undefined)?.replace(/\/$/, '');
   const key = import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined;
   if (!url || !key) return;
   try {
