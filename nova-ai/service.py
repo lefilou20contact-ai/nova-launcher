@@ -26,7 +26,7 @@ DATA_DIR = Path(os.environ.get(
 )).expanduser().resolve()
 MEMORY_FILE = DATA_DIR / "memoire_adaptative.jsonl"
 MODEL_FILE = DATA_DIR / "mini_routeur_ia.joblib"
-MAX_BODY = 262_144
+MAX_BODY = 1_048_576
 ALLOWED_CATEGORIES = {"OPTIMISATION_PC", "GUIDE_JEU", "DIAGNOSTIC_FPS", "CHAT_GENERAL"}
 ALLOWED_ORIGINS = {
     "http://localhost:5173",
@@ -142,7 +142,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send(403, {"error": "Origine non autorisée."})
             return
         path = urlparse(self.path).path
-        if path not in {"/predict", "/ingest", "/train"}:
+        if path not in {"/predict", "/ingest", "/train", "/reload"}:
             self._send(404, {"error": "Route inconnue."})
             return
         try:
@@ -157,6 +157,11 @@ class Handler(BaseHTTPRequestHandler):
         except (UnicodeDecodeError, json.JSONDecodeError):
             self._send(400, {"error": "JSON invalide."})
             return
+        if path == "/reload":
+            load_model()
+            self._send(200, {"model_loaded": _model is not None, "model_error": _model_error})
+            return
+
         if path == "/ingest":
             training_text = payload.get("text") if isinstance(payload, dict) else None
             category = payload.get("category") if isinstance(payload, dict) else None
