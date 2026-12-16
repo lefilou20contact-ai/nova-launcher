@@ -44,6 +44,7 @@
         invoke('policy_list'), invoke('event_list')
       ]);
       stats = health as Stats;
+      if (policyResult.role === 'admin' && role === 'owner') role = 'admin';
       memories = memoryResult.entries ?? [];
       models = modelResult.models ?? [];
       policies = policyResult.policies ?? [];
