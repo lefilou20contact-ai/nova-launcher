@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   type Health = {
     service: string;
     version: string;
@@ -133,6 +134,8 @@
   function formatCategories(categories: Record<string, number>) {
     return Object.entries(categories).map(([name, count]) => `${name} : ${count}`).join(' · ');
   }
+
+  onMount(() => { void refresh(); });
 </script>
 
 <section class="ai-panel">
