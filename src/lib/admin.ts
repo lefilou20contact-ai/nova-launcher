@@ -114,3 +114,35 @@ export async function deleteNovaProject(token: string, repository: string): Prom
 export async function getNovaOverview(token: string): Promise<NovaOverview> {
   return await request('/rest/v1/rpc/nova_admin_overview', token, {}) as NovaOverview;
 }
+
+
+export async function callNovaAi(token: string, payload: Record<string, unknown>): Promise<any> {
+  return await request('/functions/v1/nova-ai', token, payload) as any;
+}
+
+export async function uploadNovaAiModel(token: string, file: File): Promise<string> {
+  ensureConfigured();
+  if (file.size < 1 || file.size > 50 * 1024 * 1024) {
+    throw new Error('Le fichier doit faire moins de 50 Mo.');
+  }
+  if (!/\.(joblib|bin|gz)$/i.test(file.name)) {
+    throw new Error('Formats acceptés : .joblib, .bin ou .gz.');
+  }
+  const safeName = file.name.normalize('NFKD').replace(/[^a-zA-Z0-9._-]/g, '_').slice(-100);
+  const path = `${crypto.randomUUID()}-${safeName}`;
+  const response = await fetch(`${supabaseUrl}/storage/v1/object/nova-ai-models/${encodeURIComponent(path)}`, {
+    method: 'POST',
+    headers: {
+      apikey: supabaseKey,
+      Authorization: `Bearer ${token}`,
+      'Content-Type': file.type || 'application/octet-stream',
+      'x-upsert': 'false'
+    },
+    body: file
+  });
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(body || `Échec du stockage du modèle (HTTP ${response.status}).`);
+  }
+  return path;
+}

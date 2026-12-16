@@ -1,209 +1,205 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  type Health = {
-    service: string;
-    version: string;
-    status: string;
-    model_loaded: boolean;
-    model_error: string | null;
-    memory_entries: number;
-    categories: Record<string, number>;
-    data_directory: string;
-  };
-  type Prediction = { prediction: string; confidence: number };
+  import { readAdminSession, callNovaAi, uploadNovaAiModel } from './admin';
 
-  const endpoint = 'http://127.0.0.1:8765';
-  let health: Health | null = null;
-  let text = '';
-  let prediction: Prediction | null = null;
-  let busy = false;
-  let error = '';
-  let checkedAt = '';
-  let trainingText = '';
+  type Memory = { id: number; content: string; category: string; source: string; tags: string[]; created_at: string };
+  type Model = { id: string; name: string; version: string; storage_path: string; status: string; metadata: Record<string, unknown>; created_at: string };
+  type Policy = { role: string; config: Record<string, unknown>; updated_at: string };
+  type Stats = { memory_entries: number; models: number; events: number; role: string };
+
+  let token = '';
+  let stats: Stats | null = null;
+  let memories: Memory[] = [];
+  let models: Model[] = [];
+  let policies: Policy[] = [];
+  let events: Array<{id:number; action:string; created_at:string; details:Record<string,unknown>}> = [];
+  let role = 'owner';
+  let policyText = '{"core_safety":true,"freedom_level":"advanced","refusal_style":"explain","tools_access":false}';
   let category = 'CHAT_GENERAL';
   let source = 'NOVA Admin';
-  let trainingMessage = '';
+  let trainingText = '';
+  let testText = '';
+  let selectedFile: File | null = null;
+  let modelName = '';
+  let modelVersion = '0.1.0';
+  let busy = false;
+  let error = '';
+  let message = '';
+  let checkedAt = '';
+
+  function friendlyError(value: unknown) {
+    return value instanceof Error ? value.message : String(value);
+  }
+
+  async function invoke(action: string, extra: Record<string, unknown> = {}) {
+    if (!token) throw new Error('Session NOVA expirée. Reconnecte-toi au panneau administrateur.');
+    return await callNovaAi(token, { action, ...extra });
+  }
 
   async function refresh() {
-    busy = true;
-    error = '';
+    busy = true; error = ''; message = '';
     try {
-      const response = await fetch(`${endpoint}/health`, { signal: AbortSignal.timeout(2500) });
-      if (!response.ok) throw new Error(`Service HTTP ${response.status}`);
-      health = await response.json() as Health;
+      const [health, memoryResult, modelResult, policyResult, eventResult] = await Promise.all([
+        invoke('stats'), invoke('memory_list', { limit: 50 }), invoke('model_list'),
+        invoke('policy_list'), invoke('event_list')
+      ]);
+      stats = health as Stats;
+      if (policyResult.role === 'admin' && role === 'owner') role = 'admin';
+      memories = memoryResult.entries ?? [];
+      models = modelResult.models ?? [];
+      policies = policyResult.policies ?? [];
+      events = eventResult.events ?? [];
+      if (policyResult.role) stats.role = policyResult.role;
+      const current = policies.find((item) => item.role === role) ?? policies.find((item) => item.role === 'owner');
+      if (current) policyText = JSON.stringify(current.config, null, 2);
       checkedAt = new Date().toLocaleTimeString('fr-FR');
-    } catch (e) {
-      health = null;
-      error = 'Service local introuvable. Lance nova-ai/service.py sur cet ordinateur.';
-    } finally {
-      busy = false;
-    }
+    } catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
   }
 
-  async function testPrediction() {
-    if (!text.trim()) return;
-    busy = true;
-    error = '';
-    prediction = null;
-    try {
-      const response = await fetch(`${endpoint}/predict`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: text.trim() }),
-        signal: AbortSignal.timeout(5000)
-      });
-      const result = await response.json() as Prediction & { error?: string };
-      if (!response.ok) throw new Error(result.error || `Service HTTP ${response.status}`);
-      prediction = result;
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
-  }
-
-  async function addKnowledge() {
+  async function addMemory() {
     if (!trainingText.trim()) return;
-    busy = true;
-    error = '';
-    trainingMessage = '';
+    busy = true; error = ''; message = '';
     try {
-      const response = await fetch(`${endpoint}/ingest`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text: trainingText.trim(), category, source: source.trim() || 'NOVA Admin' }),
-        signal: AbortSignal.timeout(10000)
-      });
-      const result = await response.json() as { added?: number; error?: string };
-      if (!response.ok) throw new Error(result.error || `Service HTTP ${response.status}`);
-      trainingMessage = `${result.added || 0} bloc(s) ajouté(s) à la mémoire locale.`;
+      const result = await invoke('memory_add', { content: trainingText.trim(), category, source: source.trim() || 'NOVA Admin' });
+      message = `Entrée cloud ajoutée (ID ${result.entry?.id ?? 'OK'}).`;
       trainingText = '';
       await refresh();
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
+    } catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
   }
 
-  async function reloadModel() {
-    busy = true;
-    error = '';
-    trainingMessage = '';
+  async function deleteMemory(item: Memory) {
+    if (!confirm(`Supprimer l'entrée mémoire ${item.id} ?`)) return;
+    busy = true; error = ''; message = '';
+    try { await invoke('memory_delete', { id: item.id }); message = 'Entrée supprimée.'; await refresh(); }
+    catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
+  }
+
+  async function savePolicy() {
+    busy = true; error = ''; message = '';
     try {
-      const response = await fetch(`${endpoint}/reload`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-        signal: AbortSignal.timeout(10000)
-      });
-      const result = await response.json() as { model_loaded?: boolean; model_error?: string };
-      if (!response.ok || !result.model_loaded) throw new Error(result.model_error || 'Le modèle n’a pas pu être rechargé.');
-      trainingMessage = 'Modèle local rechargé.';
+      const config = JSON.parse(policyText) as Record<string, unknown>;
+      if (config.core_safety !== true) throw new Error('La protection fondamentale doit rester activée.');
+      await invoke('policy_update', { role, config });
+      message = `Règles ${role} enregistrées dans Supabase.`;
       await refresh();
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
+    } catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
   }
 
-  async function trainModel() {
-    busy = true;
-    error = '';
-    trainingMessage = '';
+  async function uploadModel() {
+    if (!selectedFile || !modelName.trim()) return;
+    busy = true; error = ''; message = '';
+    let path = '';
     try {
-      const response = await fetch(`${endpoint}/train`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({}),
-        signal: AbortSignal.timeout(120000)
+      path = await uploadNovaAiModel(token, selectedFile);
+      await invoke('model_register', {
+        name: modelName.trim(), version: modelVersion.trim() || '0.1.0',
+        storage_path: path, metadata: { original_filename: selectedFile.name, size: selectedFile.size }
       });
-      const result = await response.json() as { training_entries?: number; categories?: string[]; error?: string };
-      if (!response.ok) throw new Error(result.error || `Service HTTP ${response.status}`);
-      trainingMessage = `Modèle entraîné sur ${result.training_entries || 0} entrées et ${result.categories?.length || 0} catégories.`;
-      prediction = null;
+      message = 'Modèle envoyé dans le stockage privé Supabase et ajouté au registre.';
+      selectedFile = null; modelName = '';
       await refresh();
-    } catch (e) {
-      error = e instanceof Error ? e.message : String(e);
-    } finally {
-      busy = false;
-    }
+    } catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
   }
 
-  function formatCategories(categories: Record<string, number>) {
-    return Object.entries(categories).map(([name, count]) => `${name} : ${count}`).join(' · ');
+  function onFileChange(event: Event) {
+    const input = event.currentTarget as HTMLInputElement;
+    selectedFile = input.files?.[0] ?? null;
   }
 
-  onMount(() => { void refresh(); });
+  function selectPolicy(nextRole: string) {
+    role = nextRole;
+    const current = policies.find((item) => item.role === nextRole);
+    policyText = JSON.stringify(current?.config ?? { core_safety: true }, null, 2);
+  }
+
+  onMount(() => {
+    token = readAdminSession()?.access_token ?? '';
+    if (token) void refresh();
+    else error = 'Aucune session administrateur active.';
+  });
 </script>
 
 <section class="ai-panel">
   <header class="ai-head">
-    <div>
-      <span class="eyebrow">NOVA AI · BÊTA LOCALE</span>
-      <h3>Laboratoire IA</h3>
-      <p>Connexion au moteur IA exécuté sur cet ordinateur. Aucun fournisseur externe.</p>
+    <div><span class="eyebrow">NOVA AI · BÊTA CLOUD SUPABASE</span><h3>Laboratoire IA</h3>
+      <p>Mémoire, modèles, règles et journaux sont gérés dans ton projet Supabase. Aucun moteur externe n'est appelé.</p>
     </div>
-    <button class="secondary-button" disabled={busy} onclick={refresh}>{busy ? 'Vérification…' : '↻ Vérifier'}</button>
+    <button class="secondary-button" disabled={busy} onclick={refresh}>{busy ? 'Chargement…' : '↻ Actualiser'}</button>
   </header>
 
-  {#if health}
-    <div class="ai-status">
-      <span class:online={health.status === 'online'} class="status-dot"></span>
-      <strong>{health.status === 'online' ? 'Service local connecté' : 'Service indisponible'}</strong>
-      <small>Version {health.version}</small>
-    </div>
+  {#if stats}
+    <div class="ai-status"><span class="status-dot online"></span><strong>Supabase connecté</strong><small>Rôle : {stats.role}</small></div>
     <div class="ai-stats">
-      <article><small>Modèle chargé</small><strong>{health.model_loaded ? 'Oui' : 'Non'}</strong></article>
-      <article><small>Entrées en mémoire</small><strong>{health.memory_entries.toLocaleString('fr-FR')}</strong></article>
-      <article><small>Catégories</small><strong>{Object.keys(health.categories || {}).length}</strong></article>
+      <article><small>Mémoires cloud</small><strong>{stats.memory_entries}</strong></article>
+      <article><small>Modèles stockés</small><strong>{stats.models}</strong></article>
+      <article><small>Événements</small><strong>{stats.events}</strong></article>
     </div>
-    {#if !health.model_loaded}<p class="ai-warning">{health.model_error || 'Aucun modèle entraîné.'}</p>{/if}
-    {#if Object.keys(health.categories || {}).length}
-      <p class="ai-muted">{formatCategories(health.categories)}</p>
-    {/if}
-    <p class="ai-muted">Données locales : <code>{health.data_directory}</code></p>
   {:else}
-    <div class="ai-offline"><strong>Service local non connecté</strong><p>Le moteur Python doit être lancé sur le même ordinateur que NOVA.</p></div>
+    <div class="ai-offline"><strong>Connexion cloud indisponible</strong><p>Vérifie ta session administrateur et la configuration Supabase de NOVA.</p></div>
   {/if}
 
-  {#if health}
-    <div class="ai-trainer">
-      <h4>Atelier d'apprentissage</h4>
-      <p class="ai-muted">Ajoute un exemple à la mémoire locale, puis entraîne le classificateur. Tu peux aussi recharger un modèle entraîné avec ton Atelier IA Linux. Les données ne quittent pas cet ordinateur.</p>
-      <label for="nova-ai-category">Catégorie</label>
-      <select id="nova-ai-category" bind:value={category}>
-        <option value="OPTIMISATION_PC">OPTIMISATION_PC</option>
-        <option value="GUIDE_JEU">GUIDE_JEU</option>
-        <option value="DIAGNOSTIC_FPS">DIAGNOSTIC_FPS</option>
-        <option value="CHAT_GENERAL">CHAT_GENERAL</option>
-      </select>
-      <label for="nova-ai-source">Source</label>
-      <input id="nova-ai-source" bind:value={source} maxlength="512" />
-      <label for="nova-ai-training-text">Texte à apprendre</label>
-      <textarea id="nova-ai-training-text" bind:value={trainingText} maxlength="50000" placeholder="Colle ici un texte à ajouter à la mémoire…"></textarea>
-      <div class="ai-actions">
-        <button class="secondary-button" disabled={busy || !trainingText.trim()} onclick={addKnowledge}>Ajouter à la mémoire</button>
-        <button class="primary-button" disabled={busy || !health.memory_entries || Object.keys(health.categories || {}).length < 2} onclick={trainModel}>Entraîner le modèle</button>
-        <button class="secondary-button" disabled={busy} onclick={reloadModel}>Recharger le modèle de l'Atelier Linux</button>
-      </div>
-      {#if trainingMessage}<p class="ai-success">{trainingMessage}</p>{/if}
+  <section class="ai-section">
+    <h4>Mémoire cloud</h4>
+    <p class="ai-muted">Ajoute des connaissances de test. Elles restent dans la base Supabase et sont accessibles aux administrateurs autorisés.</p>
+    <label>Catégorie<select bind:value={category}>
+      <option value="OPTIMISATION_PC">OPTIMISATION_PC</option><option value="GUIDE_JEU">GUIDE_JEU</option>
+      <option value="DIAGNOSTIC_FPS">DIAGNOSTIC_FPS</option><option value="CHAT_GENERAL">CHAT_GENERAL</option>
+      <option value="GENERAL">GENERAL</option>
+    </select></label>
+    <label>Source<input bind:value={source} maxlength="256" /></label>
+    <label>Texte à mémoriser<textarea bind:value={trainingText} maxlength="12000" placeholder="Connaissance à ajouter à la mémoire cloud…"></textarea></label>
+    <button class="primary-button" disabled={busy || !trainingText.trim()} onclick={addMemory}>Ajouter à la mémoire</button>
+    <div class="memory-list">
+      {#each memories as item (item.id)}
+        <article class="memory-row"><div><strong>#{item.id} · {item.category}</strong><p>{item.content}</p><small>{item.source} · {new Date(item.created_at).toLocaleString('fr-FR')}</small></div>
+          <button class="danger-button" disabled={busy || stats?.role !== 'owner'} onclick={() => deleteMemory(item)}>Supprimer</button>
+        </article>
+      {:else}<p class="ai-muted">Aucune entrée mémoire pour le moment.</p>{/each}
     </div>
-  {/if}
+  </section>
 
-  <div class="ai-test">
-    <label for="nova-ai-test">Tester une classification</label>
-    <textarea id="nova-ai-test" bind:value={text} maxlength="10000" placeholder="Écris un texte à classer…"></textarea>
-    <button class="primary-button" disabled={busy || !text.trim() || !health?.model_loaded} onclick={testPrediction}>Tester le modèle</button>
-    {#if prediction}
-      <div class="ai-result"><strong>Catégorie : {prediction.prediction}</strong><span>Confiance estimée : {prediction.confidence.toFixed(1)} %</span></div>
-    {/if}
-  </div>
+  <section class="ai-section">
+    <h4>Règles par niveau</h4>
+    <p class="ai-muted">Les paramètres sont enregistrés en JSON. Les protections fondamentales restent obligatoires pour tous les rôles.</p>
+    <label>Niveau<select value={role} onchange={(e) => selectPolicy((e.currentTarget as HTMLSelectElement).value)}>
+      <option value="owner">Owner</option><option value="admin">Admin</option><option value="public">Public (préparation)</option>
+    </select></label>
+    <textarea class="policy-editor" bind:value={policyText} spellcheck="false"></textarea>
+    <button class="primary-button" disabled={busy || (role === 'owner' && stats?.role !== 'owner')} onclick={savePolicy}>Enregistrer les règles</button>
+    {#if role === 'public'}<p class="ai-muted">Le niveau Public est préparatoire : il n'est pas encore exposé aux utilisateurs du launcher.</p>{/if}
+  </section>
+
+  <section class="ai-section">
+    <h4>Stockage privé des modèles</h4>
+    <p class="ai-muted">Bucket privé Supabase, fichiers limités à 50 Mo. Les modèles déposés sont archivés et référencés, mais pas encore exécutés par un moteur de langage.</p>
+    <label>Nom du modèle<input bind:value={modelName} maxlength="120" placeholder="NOVA Classifier" /></label>
+    <label>Version<input bind:value={modelVersion} maxlength="64" /></label>
+    <label>Fichier modèle<input type="file" accept=".joblib,.bin,.gz" onchange={onFileChange} /></label>
+    <button class="primary-button" disabled={busy || !selectedFile || !modelName.trim()} onclick={uploadModel}>Envoyer le modèle</button>
+    <div class="model-list">
+      {#each models as model (model.id)}
+        <article class="memory-row"><div><strong>{model.name} · v{model.version}</strong><small>{model.status} · {model.storage_path} · {new Date(model.created_at).toLocaleString('fr-FR')}</small></div></article>
+      {:else}<p class="ai-muted">Aucun modèle enregistré.</p>{/each}
+    </div>
+  </section>
+
+  <section class="ai-section">
+    <h4>Journal des actions administrateur</h4>
+    {#each events.slice(0,12) as event (event.id)}
+      <div class="event-row"><strong>{event.action}</strong><small>{new Date(event.created_at).toLocaleString('fr-FR')}</small></div>
+    {:else}<p class="ai-muted">Aucun événement enregistré.</p>{/each}
+  </section>
+
+  {#if message}<p class="ai-success">{message}</p>{/if}
   {#if error}<p class="ai-error">{error}</p>{/if}
-  {#if checkedAt}<p class="ai-muted">Dernière vérification : {checkedAt}</p>{/if}
+  {#if checkedAt}<p class="ai-muted">Dernière synchronisation : {checkedAt}</p>{/if}
 </section>
 
 <style>
-  .ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#ef4444}.status-dot.online{background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-warning,.ai-error{padding:12px;border-radius:9px;background:#3b2b14;color:#fde68a;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-error{background:#451a1a;color:#fecaca}.ai-trainer{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-trainer h4{margin:0}.ai-trainer label{font-size:.82rem;font-weight:600}.ai-trainer input,.ai-trainer select{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit}.ai-actions{display:flex;gap:8px;flex-wrap:wrap}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.ai-test{display:grid;gap:9px}.ai-test label{font-size:.85rem;font-weight:600}.ai-test textarea,.ai-trainer textarea{width:100%;min-height:100px;resize:vertical;padding:11px;border:1px solid var(--border,#334155);border-radius:9px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-result{display:grid;gap:4px;padding:12px;border:1px solid #166534;border-radius:9px;background:#123524;color:#bbf7d0}.ai-result span{font-size:.82rem}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}}
+.ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-error{padding:12px;border-radius:9px;background:#451a1a;color:#fecaca;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-section{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-section h4{margin:0}.ai-section label{display:grid;gap:6px;font-size:.82rem;font-weight:600}.ai-section input,.ai-section select,.ai-section textarea{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-section textarea{min-height:90px;resize:vertical}.ai-section .policy-editor{min-height:180px;font-family:monospace;font-size:.8rem}.memory-list,.model-list{display:grid;gap:8px;margin-top:8px}.memory-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--border,#263244);border-radius:9px}.memory-row p{margin:5px 0;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere}.memory-row small,.event-row small{display:block;color:var(--muted,#94a3b8);font-size:.72rem;overflow-wrap:anywhere}.danger-button{border:1px solid #7f1d1d;color:#fecaca;background:transparent;padding:8px;border-radius:8px}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.event-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border,#263244)}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}.memory-row{flex-direction:column}}
 </style>
