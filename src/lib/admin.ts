@@ -75,3 +75,42 @@ export async function inviteNovaAdmin(token: string, email: string): Promise<str
 export async function removeNovaAdmin(token: string, email: string): Promise<string> {
   return await request('/rest/v1/rpc/nova_remove_admin', token, { p_email: email }) as string;
 }
+
+
+export type NovaProject = {
+  repository: string;
+  enabled: boolean;
+  visibility: 'library' | 'admin';
+  category: string;
+  note: string;
+  updated_at: string;
+};
+
+export type NovaOverview = {
+  registered_users: number;
+  active_users: number;
+  administrators: number;
+  projects: number;
+  checked_at: string;
+};
+
+export async function listNovaProjects(token: string): Promise<NovaProject[]> {
+  return await request('/rest/v1/rpc/nova_admin_list_projects', token, {}) as NovaProject[];
+}
+
+export async function saveNovaProject(token: string, project: {
+  repository: string; enabled: boolean; visibility: 'library' | 'admin'; category: string; note: string;
+}): Promise<string> {
+  return await request('/rest/v1/rpc/nova_admin_save_project', token, {
+    p_repository: project.repository, p_enabled: project.enabled,
+    p_visibility: project.visibility, p_category: project.category, p_note: project.note
+  }) as string;
+}
+
+export async function deleteNovaProject(token: string, repository: string): Promise<string> {
+  return await request('/rest/v1/rpc/nova_admin_delete_project', token, { p_repository: repository }) as string;
+}
+
+export async function getNovaOverview(token: string): Promise<NovaOverview> {
+  return await request('/rest/v1/rpc/nova_admin_overview', token, {}) as NovaOverview;
+}

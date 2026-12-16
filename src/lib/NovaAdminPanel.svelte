@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import NovaAdminTools from './NovaAdminTools.svelte';
   import {
     getAdminRole, inviteNovaAdmin, listNovaAdmins, readAdminSession,
     removeNovaAdmin, signInAdmin, signOutAdmin, signUpAdmin,
@@ -100,8 +101,10 @@
         </div>
       {/each}
     </div>
+    <NovaAdminTools accessToken={session.access_token} />
   {:else if role === 'admin'}
-    <div class="admin-card"><span class="role-pill">ADMINISTRATEUR</span><h3>Accès administrateur actif</h3><p>Tu peux accéder aux outils d’administration. La gestion des autres administrateurs reste réservée au propriétaire.</p></div>
+    <div class="admin-card"><span class="role-pill">ADMINISTRATEUR</span><h3>Accès administrateur actif</h3><p>Tu peux gérer le catalogue, scanner les dépôts, consulter les statistiques et utiliser le laboratoire. La gestion des autres administrateurs reste réservée au propriétaire.</p></div>
+    <NovaAdminTools accessToken={session.access_token} />
   {:else}
     <div class="admin-card"><h3>Aucun droit administrateur</h3><p>Ce compte est connecté, mais il n’a pas de rôle NOVA. Seul le propriétaire peut lui accorder cet accès.</p><button class="secondary-button" onclick={logout}>Changer de compte</button></div>
   {/if}

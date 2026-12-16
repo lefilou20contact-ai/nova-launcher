@@ -18,3 +18,17 @@ L'administration utilise Supabase Auth pour l'identité et des fonctions SQL `SE
 - Seul le rôle `owner` peut ajouter ou retirer des administrateurs. Les fonctions SQL empêchent la suppression ou la rétrogradation du propriétaire.
 
 Les tables sont protégées par RLS et n'accordent aucun accès direct à `anon` ou `authenticated`. Les opérations passent par les fonctions RPC qui contrôlent `auth.uid()`.
+
+
+## Centre de contrôle intégré (0.4.0 en préparation)
+
+Le panneau **Administration** du launcher intègre désormais les outils suivants après vérification du rôle :
+
+- Registre des dépôts GitHub compatibles : ajout, activation/désactivation, catégorie, note et retrait (Plume est protégé).
+- Scanner de dépôts : contrôle du dépôt, du manifeste `nova-app.json` et de la dernière release. Le scanner ne lance pas le code du dépôt.
+- Laboratoire : les projets marqués `admin`, dont Astra Echos, restent séparés de la bibliothèque publique.
+- Statistiques : comptes inscrits, sessions actives sur cinq minutes, administrateurs et projets activés.
+- Diagnostics de connectivité GitHub et Supabase.
+- Panneaux existants de présence et de mise à jour NOVA.
+
+Le registre Supabase est créé par `supabase/nova-admin-control-center.sql`. Les dépôts sont lus par le catalogue public, tandis que les opérations de modification passent uniquement par les RPC qui contrôlent `auth.uid()` et le rôle `owner` ou `admin`. La visibilité effective d'une application reste également soumise à son manifeste NOVA.
