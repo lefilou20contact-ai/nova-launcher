@@ -16,8 +16,8 @@ alter table public.nova_projects enable row level security;
 revoke all on public.nova_projects from anon, authenticated;
 grant select on public.nova_projects to anon, authenticated;
 drop policy if exists "NOVA projects are readable" on public.nova_projects;
-create policy "NOVA projects are readable" on public.nova_projects
-  for select to anon, authenticated using (true);
+create policy "NOVA library projects are readable" on public.nova_projects
+  for select to anon, authenticated using (visibility = 'library');
 
 insert into public.nova_projects(repository, enabled, visibility, category, note)
 values
