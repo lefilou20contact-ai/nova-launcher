@@ -16,15 +16,19 @@ function cleanText(value: unknown, max: number): string {
 }
 
 async function answerWithQwen(messages: Array<{role: string; content: string}>) {
-  const apiKey = Deno.env.get("NOVA_AI_INFERENCE_KEY");
-  const baseUrl = (Deno.env.get("NOVA_AI_INFERENCE_BASE_URL") || "https://router.huggingface.co/v1").replace(/\/$/, "");
+  // This URL points to NOVA's own OpenAI-compatible runtime (for example vLLM),
+  // not to a hosted model marketplace. The runtime downloads/loads open weights.
+  const runtimeToken = Deno.env.get("NOVA_AI_RUNTIME_TOKEN");
+  const runtimeUrl = (Deno.env.get("NOVA_AI_RUNTIME_URL") || "").replace(/\/$/, "");
   const model = Deno.env.get("NOVA_AI_MODEL") || "Qwen/Qwen3-4B";
-  if (!apiKey) throw new Error("NOVA_AI_INFERENCE_KEY is not configured.");
+  if (!runtimeUrl || !runtimeToken) {
+    throw new Error("NOVA_AI_RUNTIME_URL or NOVA_AI_RUNTIME_TOKEN is not configured.");
+  }
 
-  const response = await fetch(`${baseUrl}/chat/completions`, {
+  const response = await fetch(`${runtimeUrl}/chat/completions`, {
     method: "POST",
     headers: {
-      "Authorization": `Bearer ${apiKey}`,
+      "Authorization": `Bearer ${runtimeToken}`,
       "Content-Type": "application/json",
     },
     body: JSON.stringify({
@@ -39,10 +43,10 @@ async function answerWithQwen(messages: Array<{role: string; content: string}>) 
 
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) {
-    console.error("NOVA inference provider error", response.status, JSON.stringify(payload).slice(0, 1000));
-    if (response.status === 401 || response.status === 403) throw new Error("La clé du service d'inférence est invalide ou non autorisée.");
-    if (response.status === 429) throw new Error("Limite temporaire du service d'inférence atteinte. Réessaie plus tard.");
-    throw new Error(`Le service Qwen a répondu avec HTTP ${response.status}.`);
+    console.error("NOVA private runtime error", response.status, JSON.stringify(payload).slice(0, 1000));
+    if (response.status === 401 || response.status === 403) throw new Error("Le jeton du runtime privé NOVA est invalide ou non autorisé.");
+    if (response.status === 429) throw new Error("Le runtime NOVA est temporairement saturé. Réessaie plus tard.");
+    throw new Error(`Le runtime privé NOVA a répondu avec HTTP ${response.status}.`);
   }
 
   const content = payload?.choices?.[0]?.message?.content;
@@ -51,7 +55,7 @@ async function answerWithQwen(messages: Array<{role: string; content: string}>) 
     : Array.isArray(content)
       ? content.map((part: {text?: string}) => part?.text || "").join("")
       : "";
-  if (!text.trim()) throw new Error("Qwen n'a renvoyé aucune réponse exploitable.");
+  if (!text.trim()) throw new Error("Le modèle NOVA n'a renvoyé aucune réponse exploitable.");
   return { answer: text.trim(), model };
 }
 
@@ -94,7 +98,7 @@ Deno.serve(async (req: Request) => {
     };
 
     if (action === "health") {
-      return json({ ok: true, service: "nova-ai-cloud", version: "0.3.0", role });
+      return json({ ok: true, service: "nova-ai-hybrid", version: "0.4.0", role, runtime_configured: Boolean(Deno.env.get("NOVA_AI_RUNTIME_URL") && Deno.env.get("NOVA_AI_RUNTIME_TOKEN")) });
     }
 
     if (action === "stats") {
@@ -156,6 +160,69 @@ Deno.serve(async (req: Request) => {
       ]);
       await recordEvent("chat.completed", { model: result.model, memories_used: memories?.length ?? 0 });
       return json({ answer: result.answer, model: result.model, memories_used: memories?.length ?? 0 });
+    }
+
+    if (action === "training_list") {
+      const { data, error } = await supabase.from("nova_ai_training_jobs")
+        .select("id,status,base_model,training_config,adapter_storage_path,metrics,error_summary,created_at,started_at,finished_at")
+        .order("created_at", { ascending: false }).limit(30);
+      if (error) throw error;
+      return json({ jobs: data ?? [] });
+    }
+
+    if (action === "training_start") {
+      const examples = body.examples;
+      if (!Array.isArray(examples) || examples.length < 2 || examples.length > 500) {
+        return json({ error: "Fournis entre 2 et 500 exemples d'entraînement." }, 400);
+      }
+      const dataset = examples.flatMap((item: any) => {
+        if (!item || typeof item.instruction !== "string" || typeof item.output !== "string") return [];
+        const instruction = item.instruction.trim().slice(0, 4000);
+        const output = item.output.trim().slice(0, 4000);
+        const input = typeof item.input === "string" ? item.input.trim().slice(0, 4000) : "";
+        return instruction && output ? [{ instruction, input, output }] : [];
+      });
+      if (dataset.length !== examples.length) return json({ error: "Chaque exemple doit contenir instruction et output non vides." }, 400);
+      if (JSON.stringify(dataset).length > 1500000) return json({ error: "Dataset trop volumineux (1,5 Mo maximum pour cette bêta)." }, 413);
+
+      const trainingUrl = (Deno.env.get("NOVA_AI_TRAINING_URL") || "").replace(/\/$/, "");
+      const trainingToken = Deno.env.get("NOVA_AI_TRAINING_TOKEN");
+      if (!trainingUrl || !trainingToken) return json({ error: "Le worker GPU de fine-tuning n'est pas encore configuré. Aucun entraînement n'a été lancé." }, 503);
+
+      const requested = body.config && typeof body.config === "object" ? body.config : {};
+      const config = {
+        method: "lora",
+        epochs: Math.min(Math.max(Number(requested.epochs) || 1, 1), 3),
+        rank: [8, 16, 32].includes(Number(requested.rank)) ? Number(requested.rank) : 16,
+        learning_rate: 0.0001,
+      };
+      const { data: job, error: insertError } = await supabase.from("nova_ai_training_jobs").insert({
+        status: "queued", base_model: Deno.env.get("NOVA_AI_MODEL") || "Qwen/Qwen3-4B",
+        dataset, training_config: config, created_by: userData.user.id,
+      }).select("id,status,base_model,training_config,created_at").single();
+      if (insertError) throw insertError;
+
+      try {
+        const response = await fetch(`${trainingUrl}/jobs`, {
+          method: "POST",
+          headers: { "Authorization": `Bearer ${trainingToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ job_id: job.id, base_model: job.base_model, dataset, config }),
+          signal: AbortSignal.timeout(15000),
+        });
+        const payload = await response.json().catch(() => ({}));
+        if (!response.ok || typeof payload.job_id !== "string") {
+          throw new Error("Le worker GPU a refusé la tâche ou a renvoyé une réponse invalide.");
+        }
+        await supabase.from("nova_ai_training_jobs").update({ worker_job_id: payload.job_id }).eq("id", job.id);
+      } catch (workerError) {
+        await supabase.from("nova_ai_training_jobs").update({
+          status: "failed", error_summary: workerError instanceof Error ? workerError.message.slice(0, 500) : "Worker indisponible",
+          finished_at: new Date().toISOString(),
+        }).eq("id", job.id);
+        throw workerError;
+      }
+      await recordEvent("training.queued", { job_id: job.id, examples: dataset.length, method: "lora" });
+      return json({ job, examples: dataset.length }, 202);
     }
 
     if (action === "memory_list") {
@@ -262,8 +329,8 @@ Deno.serve(async (req: Request) => {
   } catch (error) {
     console.error("nova-ai-cloud error", error);
     const message = error instanceof Error ? error.message : "Erreur inconnue.";
-    if (message.includes("NOVA_AI_INFERENCE_KEY is not configured")) {
-      return json({ error: "Le moteur Qwen n'est pas encore configuré. Ajoute les secrets d'inférence dans Supabase." }, 503);
+    if (message.includes("NOVA_AI_RUNTIME_URL or NOVA_AI_RUNTIME_TOKEN is not configured")) {
+      return json({ error: "Le moteur open-weight privé NOVA n'est pas encore déployé/configuré." }, 503);
     }
     if (message.includes("aborted") || message.includes("Timeout")) {
       return json({ error: "Le service Qwen met trop de temps à répondre. Réessaie." }, 504);
