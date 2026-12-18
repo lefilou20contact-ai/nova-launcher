@@ -121,7 +121,7 @@
         name: modelName.trim(), version: modelVersion.trim() || '0.1.0',
         storage_path: path, metadata: { original_filename: selectedFile.name, size: selectedFile.size }
       });
-      message = 'Fichier archivé dans le stockage privé Supabase et ajouté au registre. Il ne remplace pas le moteur Qwen.';
+      message = 'Petit artefact archivé dans Supabase et ajouté au registre. Les poids du modèle de base restent sur le runtime privé.';
       selectedFile = null; modelName = '';
       await refresh();
     } catch (e) { error = friendlyError(e); }
@@ -148,8 +148,8 @@
 
 <section class="ai-panel">
   <header class="ai-head">
-    <div><span class="eyebrow">NOVA AI · QWEN3 + SUPABASE</span><h3>Laboratoire IA</h3>
-      <p>Qwen3 génère les réponses via un service distant. Supabase conserve les comptes, rôles, connaissances, mémoire et journaux.</p>
+    <div><span class="eyebrow">NOVA AI · OPEN-WEIGHT HYBRIDE</span><h3>Laboratoire IA</h3>
+      <p>Qwen3 open-weight sera exécuté sur un runtime GPU privé. Supabase conserve les comptes, rôles, connaissances, mémoire, règles et versions.</p>
     </div>
     <button class="secondary-button" disabled={busy} onclick={refresh}>{busy ? 'Chargement…' : '↻ Actualiser'}</button>
   </header>
@@ -166,7 +166,7 @@
   {/if}
 
   <section class="ai-section chat-section">
-    <div class="chat-title"><div><h4>Conversation avec NOVA AI</h4><p class="ai-muted">Moteur Qwen3 · connaissances récupérées depuis la mémoire Supabase.</p></div>
+    <div class="chat-title"><div><h4>Conversation avec NOVA AI</h4><p class="ai-muted">Modèle open-weight sur runtime privé · connaissances récupérées depuis Supabase.</p></div>
       <button class="secondary-button" disabled={sending || chatMessages.length === 0} onclick={() => { chatMessages = []; chatStatus = ''; }}>Effacer</button>
     </div>
     <div class="chat-history" aria-live="polite">
@@ -216,12 +216,12 @@
   </section>
 
   <section class="ai-section">
-    <h4>Stockage privé des fichiers de modèle</h4>
-    <p class="ai-muted">Les fichiers déposés sont archivés dans Supabase. Ils ne sont pas exécutés automatiquement et ne remplacent pas le modèle Qwen3 hébergé.</p>
+    <h4>Registre des modèles et artefacts</h4>
+    <p class="ai-muted">Les poids Qwen3 sont chargés sur le runtime GPU privé. Supabase ne stocke que les métadonnées ; les grands fichiers de poids restent dans un stockage d'artefacts dédié.</p>
     <label>Nom du fichier<input bind:value={modelName} maxlength="120" placeholder="Modèle expérimental" /></label>
     <label>Version<input bind:value={modelVersion} maxlength="64" /></label>
-    <label>Fichier modèle<input type="file" accept=".joblib,.bin,.gz" onchange={onFileChange} /></label>
-    <button class="primary-button" disabled={busy || !selectedFile || !modelName.trim()} onclick={uploadModel}>Archiver le fichier</button>
+    <label>Fichier d'artefact (archive ≤ 50 Mo)<input type="file" accept=".safetensors,.bin,.gz,.zip" onchange={onFileChange} /></label>
+    <button class="primary-button" disabled={busy || !selectedFile || !modelName.trim()} onclick={uploadModel}>Archiver les métadonnées / petit artefact</button>
     <div class="model-list">
       {#each models as model (model.id)}
         <article class="memory-row"><div><strong>{model.name} · v{model.version}</strong><small>{model.status} · {model.storage_path} · {new Date(model.created_at).toLocaleString('fr-FR')}</small></div></article>
