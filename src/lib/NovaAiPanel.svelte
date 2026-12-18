@@ -7,6 +7,7 @@
   type Policy = { role: string; config: Record<string, unknown>; updated_at: string };
   type Stats = { memory_entries: number; models: number; events: number; role: string };
   type ChatMessage = { role: 'user' | 'assistant'; content: string };
+  type TrainingJob = { id: string; status: string; base_model: string; training_config: Record<string, unknown>; adapter_storage_path: string | null; error_summary: string | null; created_at: string };
 
   let token = '';
   let stats: Stats | null = null;
@@ -30,6 +31,8 @@
   let message = '';
   let checkedAt = '';
   let chatStatus = '';
+  let trainingExamples = '[\\n  { "instruction": "Réponds en français de façon claire.", "input": "Bonjour NOVA", "output": "Bonjour ! Comment puis-je t’aider ?" },\\n  { "instruction": "Explique simplement.", "input": "Qu’est-ce qu’un launcher ?", "output": "Un launcher est une application qui permet de gérer et lancer d’autres applications ou jeux." }\\n]';
+  let trainingJobs: TrainingJob[] = [];
 
   function friendlyError(value: unknown) {
     return value instanceof Error ? value.message : String(value);
@@ -43,9 +46,9 @@
   async function refresh() {
     busy = true; error = ''; message = '';
     try {
-      const [health, memoryResult, modelResult, policyResult, eventResult] = await Promise.all([
+      const [health, memoryResult, modelResult, policyResult, eventResult, trainingResult] = await Promise.all([
         invoke('stats'), invoke('memory_list', { limit: 50 }), invoke('model_list'),
-        invoke('policy_list'), invoke('event_list')
+        invoke('policy_list'), invoke('event_list'), invoke('training_list')
       ]);
       stats = health as Stats;
       if (policyResult.role === 'admin' && role === 'owner') role = 'admin';
@@ -53,6 +56,7 @@
       models = modelResult.models ?? [];
       policies = policyResult.policies ?? [];
       events = eventResult.events ?? [];
+      trainingJobs = trainingResult.jobs ?? [];
       if (policyResult.role) stats.role = policyResult.role;
       const current = policies.find((item) => item.role === role) ?? policies.find((item) => item.role === 'owner');
       if (current) policyText = JSON.stringify(current.config, null, 2);
@@ -77,6 +81,18 @@
       error = friendlyError(e);
       chatStatus = '';
     } finally { sending = false; }
+  }
+
+  async function startFineTune() {
+    busy = true; error = ''; message = '';
+    try {
+      const examples = JSON.parse(trainingExamples);
+      const result = await invoke('training_start', { examples, config: { method: 'lora', epochs: 1, rank: 16 } });
+      message = `Tâche LoRA créée : ${result.job?.id ?? 'OK'} · ${result.examples} exemples.`;
+      const refreshed = await invoke('training_list');
+      trainingJobs = refreshed.jobs ?? [];
+    } catch (e) { error = friendlyError(e); }
+    finally { busy = false; }
   }
 
   async function addMemory() {
@@ -201,6 +217,21 @@
           <button class="danger-button" disabled={busy || stats?.role !== 'owner'} onclick={() => deleteMemory(item)}>Supprimer</button>
         </article>
       {:else}<p class="ai-muted">Aucune entrée mémoire pour le moment.</p>{/each}
+    </div>
+  </section>
+
+  <section class="ai-section">
+    <h4>Personnaliser les poids · fine-tuning LoRA</h4>
+    <p class="ai-muted">Cette fonction prépare un vrai entraînement du modèle : les exemples instruction/réponse sont envoyés à un worker GPU privé qui produira un adaptateur LoRA. Cela ne fonctionne qu'après déploiement et configuration du worker. La mémoire ci-dessus reste distincte et n'entraîne pas le modèle.</p>
+    <label>Jeu d'exemples au format JSON<textarea class="policy-editor" bind:value={trainingExamples} spellcheck="false"></textarea></label>
+    <button class="primary-button" disabled={busy} onclick={startFineTune}>Créer une tâche de fine-tuning</button>
+    <div class="model-list">
+      {#each trainingJobs as job (job.id)}
+        <article class="memory-row"><div><strong>{job.status} · {job.base_model}</strong><small>{job.id} · {new Date(job.created_at).toLocaleString('fr-FR')}</small>
+          {#if job.adapter_storage_path}<small>Adaptateur : {job.adapter_storage_path}</small>{/if}
+          {#if job.error_summary}<small>{job.error_summary}</small>{/if}
+        </div></article>
+      {:else}<p class="ai-muted">Aucune tâche d'entraînement enregistrée.</p>{/each}
     </div>
   </section>
 
