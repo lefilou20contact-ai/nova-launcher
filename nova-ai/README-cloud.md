@@ -1,53 +1,35 @@
-# NOVA AI — bêta cloud Supabase + Qwen3
+# NOVA AI — architecture hybride open-weight
 
-Cette bêta utilise le projet Supabase NOVA existant (ref `swcvqjwepzzaekolkxao`).
+NOVA AI cible un modèle à poids ouverts exécuté sur un runtime GPU privé, avec Supabase pour l'identité, les rôles, la mémoire, les politiques et les tâches de fine-tuning.
 
 ## Architecture
 - Supabase Auth : identité et session.
-- Postgres : mémoire de connaissances, règles par rôle et journal d'événements.
-- Supabase Storage : bucket privé `nova-ai-models`, fichiers archivés (50 Mo max).
-- Edge Function `nova-ai` : vérifie le JWT et le rôle `owner/admin`, récupère les connaissances et appelle le moteur d'inférence.
-- Hugging Face Inference Providers : héberge l'inférence Qwen3 via une API compatible OpenAI.
-- NOVA Admin : conversation, ajout de connaissances et administration.
+- Postgres : mémoire, règles, événements, registre et tâches LoRA.
+- Supabase Storage : bucket privé actuel limité à 50 Mo ; ne pas y placer les poids Qwen3.
+- Edge Function `nova-ai` : vérifie le JWT et le rôle `owner/admin`, récupère les connaissances et relaie les conversations vers le runtime privé.
+- Runtime privé : serveur compatible OpenAI (par exemple vLLM) chargeant les poids officiels Qwen3.
+- Worker GPU séparé : fine-tuning LoRA/PEFT et production d'adaptateurs versionnés.
+- NOVA Admin : conversation, mémoire, règles et préparation des jeux d'entraînement.
 
-Les comptes, rôles, mémoire et fichiers restent dans Supabase. Le fournisseur d'inférence reçoit le prompt, les derniers messages de la conversation et les extraits de mémoire pertinents afin de générer la réponse. Il ne devient pas la base de données de NOVA.
+## Modèle de départ
+- `Qwen/Qwen3-4B` : checkpoint conversationnel open-weight sous licence Apache 2.0.
+- `Qwen/Qwen3-4B-Base` : checkpoint de base pour les expérimentations de fine-tuning plus bas niveau.
+- Les poids publiés de Qwen3-4B représentent environ 8,06 Go dans le format consulté. Le stockage Supabase existant n'est pas adapté à ces fichiers.
 
-## Configuration des secrets d'inférence
+## Secrets Edge Function
+Configurer seulement après déploiement des services privés :
+- `NOVA_AI_RUNTIME_URL` : URL HTTPS de base du runtime, par exemple `https://runtime.example/v1`.
+- `NOVA_AI_RUNTIME_TOKEN` : jeton privé du runtime.
+- `NOVA_AI_MODEL` : identifiant du modèle chargé, par défaut `Qwen/Qwen3-4B`.
+- `NOVA_AI_TRAINING_URL` : URL HTTPS du worker GPU.
+- `NOVA_AI_TRAINING_TOKEN` : jeton privé du worker.
 
-Dans le Dashboard Supabase du projet NOVA, ouvre **Edge Functions → Secrets** et ajoute :
+Ne jamais placer ces secrets dans le frontend, les variables `VITE_*`, GitHub ou le dépôt public.
 
-| Secret | Valeur |
-| --- | --- |
-| `NOVA_AI_INFERENCE_KEY` | Token du fournisseur avec permission d'appeler les Inference Providers |
-| `NOVA_AI_INFERENCE_BASE_URL` | `https://router.huggingface.co/v1` |
-| `NOVA_AI_MODEL` | `Qwen/Qwen3-4B` (ou l'identifiant Qwen3 effectivement proposé par le catalogue du fournisseur) |
+## Apprentissage
+- Ajouter une connaissance à la mémoire Supabase = RAG : le modèle reçoit le texte pertinent dans son contexte, ses poids ne changent pas.
+- Fine-tuning LoRA = le worker GPU entraîne un adaptateur à partir d'exemples instruction/réponse. L'adaptateur doit être testé et validé avant activation.
+- Le worker doit encore implémenter le callback de statut et le stockage d'artefacts privés avant que le fine-tuning soit opérationnel.
 
-Ne place jamais le token d'inférence dans le frontend, dans GitHub Actions, dans un fichier `.env` commité ou dans le dépôt public. La clé doit rester dans les secrets Edge Functions de Supabase. Ne crée pas de clé `service_role` pour cette intégration.
-
-Le modèle et le fournisseur doivent être disponibles sur le compte choisi. Les fournisseurs, modèles proposés, limites et tarifs peuvent évoluer ; vérifie l'identifiant exact et les conditions du fournisseur avant d'activer des appels réels. L'API Hugging Face utilisée ici est l'endpoint de chat compatible OpenAI `/chat/completions`.
-
-## Fonctionnement de l'apprentissage
-
-1. Dans **Apprendre à NOVA**, colle une connaissance, une procédure ou un texte fiable.
-2. NOVA enregistre le contenu dans `public.nova_ai_memory` sur Supabase.
-3. Lors d'une question, l'Edge Function cherche quelques entrées correspondantes et les ajoute au contexte envoyé à Qwen3.
-4. La réponse indique combien de connaissances ont été retrouvées.
-
-C'est une première version RAG simplifiée par correspondance de mots-clés. Elle enrichit le contexte de Qwen3 sans modifier ses paramètres. Ce n'est pas du fine-tuning. L'import PDF/fichiers, les embeddings vectoriels et la recherche sémantique sont des améliorations futures.
-
-## Actions Edge Function
-
-`health`, `stats`, `chat`, `memory_list`, `memory_add`, `memory_delete`, `model_list`, `model_register`, `policy_list`, `policy_update`, `event_list`.
-
-Les actions sont réservées aux comptes présents dans `public.nova_admins` avec le rôle `owner` ou `admin`. La fonction vérifie la session Supabase et s'appuie sur RLS. Les règles ne peuvent pas désactiver `core_safety`; seul le propriétaire peut modifier la configuration Owner.
-
-## Limites et sécurité
-- Cette intégration n'est pas encore active tant que les secrets d'inférence ne sont pas ajoutés et que la fonction Edge n'est pas déployée.
-- Les messages et extraits de mémoire envoyés à Qwen transitent par le fournisseur d'inférence. N'y colle pas de mots de passe, secrets ou données personnelles sensibles.
-- Les journaux enregistrent l'action, le modèle et le nombre de mémoires utilisées, pas le texte brut de la conversation.
-- Les protections fondamentales restent actives.
-- Les fichiers de modèle archivés dans Storage ne sont pas exécutés automatiquement.
-- Le niveau Public reste préparatoire et n'est pas exposé aux utilisateurs finaux.
-
-## Migration de stockage
-La migration `20261216165023_nova_ai_private_model_storage.sql` a été appliquée au projet Supabase de test. Vérifier la liste des migrations avant de l'appliquer à un autre projet.
+## État
+Cette PR prépare le routage vers le runtime privé, la table de suivi des tâches et l'interface d'envoi des jeux d'exemples. Elle ne déploie ni le runtime GPU ni le worker. Aucune dépense ni aucun fournisseur payant n'a été choisi. La migration SQL doit être revue puis appliquée au projet Supabase avant d'utiliser la liste des tâches.
