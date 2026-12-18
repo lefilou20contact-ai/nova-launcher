@@ -177,7 +177,7 @@
       {/each}
       {#if sending}<article class="chat-assistant"><strong>NOVA AI</strong><p>Réflexion en cours…</p></article>{/if}
     </div>
-    <form class="chat-compose" on:submit|preventDefault={sendChat}>
+    <form class="chat-compose" onsubmit={(event) => { event.preventDefault(); void sendChat(); }}>
       <textarea bind:value={chatInput} maxlength="5000" rows="2" placeholder="Écris à NOVA AI…" disabled={sending}></textarea>
       <button class="primary-button" type="submit" disabled={sending || !chatInput.trim()}>{sending ? 'Envoi…' : 'Envoyer'}</button>
     </form>
