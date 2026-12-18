@@ -31,7 +31,7 @@
   let message = '';
   let checkedAt = '';
   let chatStatus = '';
-  let trainingExamples = '[\\n  { "instruction": "Réponds en français de façon claire.", "input": "Bonjour NOVA", "output": "Bonjour ! Comment puis-je t’aider ?" },\\n  { "instruction": "Explique simplement.", "input": "Qu’est-ce qu’un launcher ?", "output": "Un launcher est une application qui permet de gérer et lancer d’autres applications ou jeux." }\\n]';
+  let trainingExamples = '[{"instruction":"Réponds en français de façon claire.","input":"Bonjour NOVA","output":"Bonjour ! Comment puis-je t’aider ?"},{"instruction":"Explique simplement.","input":"Qu’est-ce qu’un launcher ?","output":"Un launcher est une application qui permet de gérer et lancer d’autres applications ou jeux."}]';
   let trainingJobs: TrainingJob[] = [];
 
   function friendlyError(value: unknown) {
