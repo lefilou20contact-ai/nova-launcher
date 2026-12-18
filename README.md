@@ -102,7 +102,7 @@ Le réglage **Steam Input** est propre à chaque jeu et lance le jeu avec `steam
 - Le panneau Téléchargements n'affiche pas encore de progression en direct.
 - L'installation prend en charge les archives ZIP avec un exécutable déclaré ; pas les installateurs Windows, stores propriétaires, DRM ou gestionnaires de dépendances.
 - La zone « Administration » est une séparation d'affichage, pas une authentification ni une protection d'accès.
-- NOVA AI reste reportée.
+- NOVA AI dispose d'une architecture hybride open-weight en préparation ; le runtime privé et le worker GPU restent à déployer.
 - Les builds de release visent Linux `.deb`/`.AppImage`, Windows `.exe`/`.msi` et macOS `.dmg` ; le workflow doit être validé sur GitHub Actions après intégration.
 
 
@@ -110,3 +110,8 @@ Le réglage **Steam Input** est propre à chaque jeu et lance le jeu avec `steam
 
 - Configuration de l'espace propriétaire et des administrateurs : [docs/ADMINISTRATION.md](docs/ADMINISTRATION.md).
 - Mapping du joystick gauche vers ZQSD, WASD ou flèches : [docs/MANETTE.md](docs/MANETTE.md).
+
+
+## NOVA AI hybride open-weight
+
+L'architecture cible utilise Qwen3-4B en poids ouverts sur un runtime privé, avec Supabase pour les comptes, rôles, mémoire, règles, événements et tâches de fine-tuning LoRA. Le PC local ne porte pas les poids du modèle. Voir [docs/NOVA_AI_HYBRID_OPEN_WEIGHT.md](docs/NOVA_AI_HYBRID_OPEN_WEIGHT.md). Le runtime GPU et le worker de fine-tuning ne sont pas encore déployés ; aucun service payant n'a été activé.

@@ -1,25 +1,35 @@
-# NOVA AI — bêta cloud Supabase
+# NOVA AI — architecture hybride open-weight
 
-Cette bêta utilise le projet Supabase NOVA existant (ref `swcvqjwepzzaekolkxao`).
+NOVA AI cible un modèle à poids ouverts exécuté sur un runtime GPU privé, avec Supabase pour l'identité, les rôles, la mémoire, les politiques et les tâches de fine-tuning.
 
 ## Architecture
 - Supabase Auth : identité et session.
-- Postgres : mémoire, règles par rôle, registre des modèles et journal d'événements.
-- Supabase Storage : bucket privé `nova-ai-models`, fichiers limités à 50 Mo.
-- Edge Function `nova-ai` : API d'administration authentifiée (JWT requis).
-- NOVA Admin : interface du laboratoire cloud.
+- Postgres : mémoire, règles, événements, registre et tâches LoRA.
+- Supabase Storage : bucket privé actuel limité à 50 Mo ; ne pas y placer les poids Qwen3.
+- Edge Function `nova-ai` : vérifie le JWT et le rôle `owner/admin`, récupère les connaissances et relaie les conversations vers le runtime privé.
+- Runtime privé : serveur compatible OpenAI (par exemple vLLM) chargeant les poids officiels Qwen3.
+- Worker GPU séparé : fine-tuning LoRA/PEFT et production d'adaptateurs versionnés.
+- NOVA Admin : conversation, mémoire, règles et préparation des jeux d'entraînement.
 
-Le client utilise uniquement `VITE_SUPABASE_URL` et `VITE_SUPABASE_ANON_KEY` (clé publique/publishable). Ne jamais ajouter une clé `service_role` ou `sb_secret_...` au frontend ou au dépôt.
+## Modèle de départ
+- `Qwen/Qwen3-4B` : checkpoint conversationnel open-weight sous licence Apache 2.0.
+- `Qwen/Qwen3-4B-Base` : checkpoint de base pour les expérimentations de fine-tuning plus bas niveau.
+- Les poids publiés de Qwen3-4B représentent environ 8,06 Go dans le format consulté. Le stockage Supabase existant n'est pas adapté à ces fichiers.
 
-## Actions Edge Function
-`health`, `stats`, `memory_list`, `memory_add`, `memory_delete`, `model_list`, `model_register`, `policy_list`, `policy_update`, `event_list`.
+## Secrets Edge Function
+Configurer seulement après déploiement des services privés :
+- `NOVA_AI_RUNTIME_URL` : URL HTTPS de base du runtime, par exemple `https://runtime.example/v1`.
+- `NOVA_AI_RUNTIME_TOKEN` : jeton privé du runtime.
+- `NOVA_AI_MODEL` : identifiant du modèle chargé, par défaut `Qwen/Qwen3-4B`.
+- `NOVA_AI_TRAINING_URL` : URL HTTPS du worker GPU.
+- `NOVA_AI_TRAINING_TOKEN` : jeton privé du worker.
 
-Les actions sont réservées aux comptes présents dans `public.nova_admins` avec le rôle `owner` ou `admin`. La fonction vérifie la session Supabase et s'appuie sur RLS. Les règles ne peuvent pas désactiver `core_safety`; seul le propriétaire peut modifier la configuration Owner.
+Ne jamais placer ces secrets dans le frontend, les variables `VITE_*`, GitHub ou le dépôt public.
 
-## Limites de cette bêta
-Cette version gère le stockage cloud, la mémoire et les politiques. Elle ne contient pas encore de moteur conversationnel LLM et n'exécute pas les fichiers de modèle téléversés. Le modèle d'origine est un classificateur TF-IDF / régression logistique, pas un modèle conversationnel comparable à ChatGPT. Ne charge jamais un fichier Joblib provenant d'une source non fiable : le format pickle peut exécuter du code lors du chargement.
+## Apprentissage
+- Ajouter une connaissance à la mémoire Supabase = RAG : le modèle reçoit le texte pertinent dans son contexte, ses poids ne changent pas.
+- Fine-tuning LoRA = le worker GPU entraîne un adaptateur à partir d'exemples instruction/réponse. L'adaptateur doit être testé et validé avant activation.
+- Le worker doit encore implémenter le callback de statut et le stockage d'artefacts privés avant que le fine-tuning soit opérationnel.
 
-Le niveau Public est stocké comme configuration préparatoire et n'est pas encore exposé aux utilisateurs finaux.
-
-## Migration de stockage
-La migration `20261216165023_nova_ai_private_model_storage.sql` a été appliquée au projet Supabase de test. Vérifier la liste des migrations avant de l'appliquer à un autre projet.
+## État
+Cette PR prépare le routage vers le runtime privé, la table de suivi des tâches et l'interface d'envoi des jeux d'exemples. Elle ne déploie ni le runtime GPU ni le worker. Aucune dépense ni aucun fournisseur payant n'a été choisi. La migration SQL doit être revue puis appliquée au projet Supabase avant d'utiliser la liste des tâches.
