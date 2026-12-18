@@ -6,6 +6,7 @@
   type Model = { id: string; name: string; version: string; storage_path: string; status: string; metadata: Record<string, unknown>; created_at: string };
   type Policy = { role: string; config: Record<string, unknown>; updated_at: string };
   type Stats = { memory_entries: number; models: number; events: number; role: string };
+  type ChatMessage = { role: 'user' | 'assistant'; content: string };
 
   let token = '';
   let stats: Stats | null = null;
@@ -18,14 +19,17 @@
   let category = 'CHAT_GENERAL';
   let source = 'NOVA Admin';
   let trainingText = '';
-  let testText = '';
   let selectedFile: File | null = null;
   let modelName = '';
   let modelVersion = '0.1.0';
+  let chatInput = '';
+  let chatMessages: ChatMessage[] = [];
+  let sending = false;
   let busy = false;
   let error = '';
   let message = '';
   let checkedAt = '';
+  let chatStatus = '';
 
   function friendlyError(value: unknown) {
     return value instanceof Error ? value.message : String(value);
@@ -57,12 +61,30 @@
     finally { busy = false; }
   }
 
+  async function sendChat() {
+    const content = chatInput.trim();
+    if (!content || sending) return;
+    chatMessages = [...chatMessages, { role: 'user', content }];
+    chatInput = '';
+    sending = true; error = ''; chatStatus = 'NOVA prépare le contexte…';
+    try {
+      const history = chatMessages.slice(-11, -1);
+      const result = await invoke('chat', { message: content, history });
+      chatMessages = [...chatMessages, { role: 'assistant', content: result.answer }];
+      chatStatus = `Modèle : ${result.model} · ${result.memories_used ?? 0} connaissance(s) retrouvée(s) dans Supabase`;
+      void refresh();
+    } catch (e) {
+      error = friendlyError(e);
+      chatStatus = '';
+    } finally { sending = false; }
+  }
+
   async function addMemory() {
     if (!trainingText.trim()) return;
     busy = true; error = ''; message = '';
     try {
       const result = await invoke('memory_add', { content: trainingText.trim(), category, source: source.trim() || 'NOVA Admin' });
-      message = `Entrée cloud ajoutée (ID ${result.entry?.id ?? 'OK'}).`;
+      message = `Connaissance ajoutée à Supabase (ID ${result.entry?.id ?? 'OK'}).`;
       trainingText = '';
       await refresh();
     } catch (e) { error = friendlyError(e); }
@@ -99,7 +121,7 @@
         name: modelName.trim(), version: modelVersion.trim() || '0.1.0',
         storage_path: path, metadata: { original_filename: selectedFile.name, size: selectedFile.size }
       });
-      message = 'Modèle envoyé dans le stockage privé Supabase et ajouté au registre.';
+      message = 'Fichier archivé dans le stockage privé Supabase et ajouté au registre. Il ne remplace pas le moteur Qwen.';
       selectedFile = null; modelName = '';
       await refresh();
     } catch (e) { error = friendlyError(e); }
@@ -126,8 +148,8 @@
 
 <section class="ai-panel">
   <header class="ai-head">
-    <div><span class="eyebrow">NOVA AI · BÊTA CLOUD SUPABASE</span><h3>Laboratoire IA</h3>
-      <p>Mémoire, modèles, règles et journaux sont gérés dans ton projet Supabase. Aucun moteur externe n'est appelé.</p>
+    <div><span class="eyebrow">NOVA AI · QWEN3 + SUPABASE</span><h3>Laboratoire IA</h3>
+      <p>Qwen3 génère les réponses via un service distant. Supabase conserve les comptes, rôles, connaissances, mémoire et journaux.</p>
     </div>
     <button class="secondary-button" disabled={busy} onclick={refresh}>{busy ? 'Chargement…' : '↻ Actualiser'}</button>
   </header>
@@ -136,24 +158,43 @@
     <div class="ai-status"><span class="status-dot online"></span><strong>Supabase connecté</strong><small>Rôle : {stats.role}</small></div>
     <div class="ai-stats">
       <article><small>Mémoires cloud</small><strong>{stats.memory_entries}</strong></article>
-      <article><small>Modèles stockés</small><strong>{stats.models}</strong></article>
+      <article><small>Fichiers archivés</small><strong>{stats.models}</strong></article>
       <article><small>Événements</small><strong>{stats.events}</strong></article>
     </div>
   {:else}
     <div class="ai-offline"><strong>Connexion cloud indisponible</strong><p>Vérifie ta session administrateur et la configuration Supabase de NOVA.</p></div>
   {/if}
 
+  <section class="ai-section chat-section">
+    <div class="chat-title"><div><h4>Conversation avec NOVA AI</h4><p class="ai-muted">Moteur Qwen3 · connaissances récupérées depuis la mémoire Supabase.</p></div>
+      <button class="secondary-button" disabled={sending || chatMessages.length === 0} onclick={() => { chatMessages = []; chatStatus = ''; }}>Effacer</button>
+    </div>
+    <div class="chat-history" aria-live="polite">
+      {#each chatMessages as item, index}
+        <article class:chat-user={item.role === 'user'} class:chat-assistant={item.role === 'assistant'}><strong>{item.role === 'user' ? 'Toi' : 'NOVA AI'}</strong><p>{item.content}</p></article>
+      {:else}
+        <p class="ai-muted chat-empty">Pose une question ou ajoute d'abord des connaissances dans la section « Apprendre à NOVA ».</p>
+      {/each}
+      {#if sending}<article class="chat-assistant"><strong>NOVA AI</strong><p>Réflexion en cours…</p></article>{/if}
+    </div>
+    <form class="chat-compose" on:submit|preventDefault={sendChat}>
+      <textarea bind:value={chatInput} maxlength="5000" rows="2" placeholder="Écris à NOVA AI…" disabled={sending}></textarea>
+      <button class="primary-button" type="submit" disabled={sending || !chatInput.trim()}>{sending ? 'Envoi…' : 'Envoyer'}</button>
+    </form>
+    {#if chatStatus}<p class="ai-muted">{chatStatus}</p>{/if}
+  </section>
+
   <section class="ai-section">
-    <h4>Mémoire cloud</h4>
-    <p class="ai-muted">Ajoute des connaissances de test. Elles restent dans la base Supabase et sont accessibles aux administrateurs autorisés.</p>
+    <h4>Apprendre à NOVA · mémoire cloud</h4>
+    <p class="ai-muted">Ajoute des textes, méthodes et documents déjà extraits en texte. NOVA pourra les retrouver pour répondre. Cela enrichit sa base de connaissances ; ce n'est pas un réentraînement des paramètres de Qwen.</p>
     <label>Catégorie<select bind:value={category}>
       <option value="OPTIMISATION_PC">OPTIMISATION_PC</option><option value="GUIDE_JEU">GUIDE_JEU</option>
       <option value="DIAGNOSTIC_FPS">DIAGNOSTIC_FPS</option><option value="CHAT_GENERAL">CHAT_GENERAL</option>
       <option value="GENERAL">GENERAL</option>
     </select></label>
     <label>Source<input bind:value={source} maxlength="256" /></label>
-    <label>Texte à mémoriser<textarea bind:value={trainingText} maxlength="12000" placeholder="Connaissance à ajouter à la mémoire cloud…"></textarea></label>
-    <button class="primary-button" disabled={busy || !trainingText.trim()} onclick={addMemory}>Ajouter à la mémoire</button>
+    <label>Connaissance à ajouter<textarea bind:value={trainingText} maxlength="12000" placeholder="Colle ici un cours, une règle, une explication ou une information fiable…"></textarea></label>
+    <button class="primary-button" disabled={busy || !trainingText.trim()} onclick={addMemory}>Enregistrer dans la mémoire</button>
     <div class="memory-list">
       {#each memories as item (item.id)}
         <article class="memory-row"><div><strong>#{item.id} · {item.category}</strong><p>{item.content}</p><small>{item.source} · {new Date(item.created_at).toLocaleString('fr-FR')}</small></div>
@@ -175,16 +216,16 @@
   </section>
 
   <section class="ai-section">
-    <h4>Stockage privé des modèles</h4>
-    <p class="ai-muted">Bucket privé Supabase, fichiers limités à 50 Mo. Les modèles déposés sont archivés et référencés, mais pas encore exécutés par un moteur de langage.</p>
-    <label>Nom du modèle<input bind:value={modelName} maxlength="120" placeholder="NOVA Classifier" /></label>
+    <h4>Stockage privé des fichiers de modèle</h4>
+    <p class="ai-muted">Les fichiers déposés sont archivés dans Supabase. Ils ne sont pas exécutés automatiquement et ne remplacent pas le modèle Qwen3 hébergé.</p>
+    <label>Nom du fichier<input bind:value={modelName} maxlength="120" placeholder="Modèle expérimental" /></label>
     <label>Version<input bind:value={modelVersion} maxlength="64" /></label>
     <label>Fichier modèle<input type="file" accept=".joblib,.bin,.gz" onchange={onFileChange} /></label>
-    <button class="primary-button" disabled={busy || !selectedFile || !modelName.trim()} onclick={uploadModel}>Envoyer le modèle</button>
+    <button class="primary-button" disabled={busy || !selectedFile || !modelName.trim()} onclick={uploadModel}>Archiver le fichier</button>
     <div class="model-list">
       {#each models as model (model.id)}
         <article class="memory-row"><div><strong>{model.name} · v{model.version}</strong><small>{model.status} · {model.storage_path} · {new Date(model.created_at).toLocaleString('fr-FR')}</small></div></article>
-      {:else}<p class="ai-muted">Aucun modèle enregistré.</p>{/each}
+      {:else}<p class="ai-muted">Aucun fichier archivé.</p>{/each}
     </div>
   </section>
 
@@ -201,5 +242,5 @@
 </section>
 
 <style>
-.ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-error{padding:12px;border-radius:9px;background:#451a1a;color:#fecaca;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-section{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-section h4{margin:0}.ai-section label{display:grid;gap:6px;font-size:.82rem;font-weight:600}.ai-section input,.ai-section select,.ai-section textarea{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-section textarea{min-height:90px;resize:vertical}.ai-section .policy-editor{min-height:180px;font-family:monospace;font-size:.8rem}.memory-list,.model-list{display:grid;gap:8px;margin-top:8px}.memory-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--border,#263244);border-radius:9px}.memory-row p{margin:5px 0;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere}.memory-row small,.event-row small{display:block;color:var(--muted,#94a3b8);font-size:.72rem;overflow-wrap:anywhere}.danger-button{border:1px solid #7f1d1d;color:#fecaca;background:transparent;padding:8px;border-radius:8px}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.event-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border,#263244)}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}.memory-row{flex-direction:column}}
+.ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-error{padding:12px;border-radius:9px;background:#451a1a;color:#fecaca;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-section{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-section h4{margin:0}.ai-section label{display:grid;gap:6px;font-size:.82rem;font-weight:600}.ai-section input,.ai-section select,.ai-section textarea{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-section textarea{min-height:90px;resize:vertical}.ai-section .policy-editor{min-height:180px;font-family:monospace;font-size:.8rem}.memory-list,.model-list{display:grid;gap:8px;margin-top:8px}.memory-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--border,#263244);border-radius:9px}.memory-row p{margin:5px 0;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere}.memory-row small,.event-row small{display:block;color:var(--muted,#94a3b8);font-size:.72rem;overflow-wrap:anywhere}.danger-button{border:1px solid #7f1d1d;color:#fecaca;background:transparent;padding:8px;border-radius:8px}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.event-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border,#263244)}.chat-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.chat-title p{margin:4px 0}.chat-history{display:grid;gap:8px;max-height:420px;overflow:auto;padding:10px;border:1px solid var(--border,#263244);border-radius:10px}.chat-history article{padding:10px;border-radius:9px;max-width:92%;background:var(--input,#0b1220)}.chat-history article.chat-user{justify-self:end;background:var(--surface-2,#1e293b)}.chat-history article strong{font-size:.78rem}.chat-history article p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem}.chat-empty{margin:4px}.chat-compose{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}.chat-compose textarea{min-height:54px;max-height:140px}.chat-compose button{min-height:42px}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}.memory-row{flex-direction:column}.chat-compose{grid-template-columns:1fr}.chat-title{align-items:center}}
 </style>
