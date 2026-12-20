@@ -78,3 +78,38 @@ Le fine-tuning ne garantit pas que le modèle retienne parfaitement chaque exemp
 - Les poids de modèle sont des artefacts volumineux : ils ne sont pas stockés dans le bucket Supabase limité à 50 Mo.
 - Le runtime et le worker GPU ne sont pas déployés par cette PR. Aucun fournisseur, compte payant ou achat de GPU n'est choisi. Le système reste en mode non activé tant que ces deux services et leurs secrets ne sont pas configurés.
 - Le laptop NOVA avec 4 Go de RAM ne peut pas faire tourner confortablement Qwen3-4B ni entraîner ce modèle. L'interface et les données restent légères localement ; calcul distant nécessaire.
+
+
+## Connexions aux fournisseurs externes
+
+NOVA Admin peut enregistrer plusieurs connexions API externes et choisir le moteur utilisé dans la conversation. Le moteur Qwen3 privé reste disponible comme option native.
+
+Fournisseurs intégrés :
+- OpenAI : `https://api.openai.com/v1/chat/completions`.
+- Anthropic Claude : `https://api.anthropic.com/v1/messages`, avec les en-têtes API Anthropic.
+- Mistral : endpoint compatible OpenAI `https://api.mistral.ai/openai/v1/chat/completions`.
+- xAI Grok : `https://api.x.ai/v1/chat/completions`.
+- Fournisseur personnalisé : toute API HTTPS publique compatible avec le format OpenAI Chat Completions, avec URL de base terminant par `/v1`.
+
+La connexion personnalisée permet d'ajouter un service comme Muse seulement s'il expose réellement une API compatible. Si Muse utilise un protocole différent, il faudra développer un adaptateur dédié plutôt que prétendre que le connecteur générique fonctionne.
+
+### Protection des clés
+
+- La clé est envoyée à l'Edge Function via HTTPS puis chiffrée avec AES-GCM avant stockage.
+- La table `nova_ai_providers` n'accorde aucun accès direct à `anon` ou `authenticated`; seul le rôle serveur `service_role` peut la lire.
+- L'interface ne reçoit jamais la clé après enregistrement.
+- La clé de chiffrement doit rester dans les secrets Edge Function, jamais dans le frontend ou le dépôt.
+- Les URL personnalisées doivent être des hôtes HTTPS publics ; les adresses locales/privées, ports non standards et URL avec identifiants sont rejetés. N'ajouter que des fournisseurs de confiance.
+
+### Secrets supplémentaires à configurer
+
+- `NOVA_AI_CREDENTIALS_ENCRYPTION_KEY` : secret aléatoire d'au moins 32 caractères utilisé pour dériver la clé AES-GCM. Il doit être sauvegardé de manière sécurisée ; si tu le perds, les anciennes clés API chiffrées ne pourront plus être déchiffrées.
+- `SUPABASE_SERVICE_ROLE_KEY` : secret serveur Supabase utilisé par l'Edge Function pour accéder à la table privée. Ne jamais le placer dans l'application.
+
+### Limites
+
+- Ces connexions utilisent les API développeur, pas les sessions de connexion aux sites web ChatGPT, Claude ou Grok.
+- Les abonnements aux applications grand public ne donnent pas automatiquement des crédits API.
+- Les appels API peuvent entraîner des coûts selon le fournisseur et le modèle ; la personne responsable du compte et de la facturation doit vérifier les conditions avant activation.
+- Aucun appel n'est envoyé à un fournisseur externe tant que l'administrateur n'a pas enregistré sa connexion puis sélectionné ce moteur.
+- Les conversations envoyées à un fournisseur externe lui transmettent le message, l'historique récent et le contexte mémoire NOVA ajouté au prompt. Ne pas y inclure de secrets ou de données personnelles sensibles.
