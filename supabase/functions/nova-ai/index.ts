@@ -493,9 +493,12 @@ Deno.serve(async (req: Request) => {
     if (message.includes("NOVA_AI_RUNTIME_URL or NOVA_AI_RUNTIME_TOKEN is not configured")) {
       return json({ error: "Le moteur open-weight privé NOVA n'est pas encore déployé/configuré." }, 503);
     }
+    if (message.includes("NOVA_AI_CREDENTIALS_ENCRYPTION_KEY")) {
+      return json({ error: "Configure d'abord le secret NOVA_AI_CREDENTIALS_ENCRYPTION_KEY dans les secrets de la fonction Supabase." }, 503);
+    }
     if (message.includes("aborted") || message.includes("Timeout")) {
       return json({ error: "Le service Qwen met trop de temps à répondre. Réessaie." }, 504);
     }
-    return json({ error: message.startsWith("La clé") || message.startsWith("Limite") || message.startsWith("Le service") || message.startsWith("Qwen") ? message : "Erreur interne NOVA AI. Consulte les journaux Supabase." }, 500);
+    return json({ error: message.startsWith("La clé") || message.startsWith("Clé API") || message.startsWith("Limite") || message.startsWith("Le fournisseur") || message.startsWith("Le service") || message.startsWith("Qwen") ? message : "Erreur interne NOVA AI. Consulte les journaux Supabase." }, 500);
   }
 });
