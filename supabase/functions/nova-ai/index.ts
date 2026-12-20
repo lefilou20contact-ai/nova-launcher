@@ -52,7 +52,7 @@ function providerEndpoint(provider: ProviderKey, baseUrl: string) {
     xai: "https://api.x.ai/v1",
     custom: baseUrl,
   };
-  const root = (provider === "custom" ? baseUrl : defaults[provider]).replace(/\\/$/, "");
+  const root = (provider === "custom" ? baseUrl : defaults[provider]).replace(/\/$/, "");
   const url = new URL(root);
   if (url.protocol !== "https:" || !url.hostname || ["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(url.hostname.toLowerCase())) {
     throw new Error("L'URL du fournisseur doit être une adresse HTTPS publique valide.");
@@ -67,7 +67,7 @@ async function callExternalProvider(provider: ProviderKey, model: string, apiKey
   if (provider === "anthropic") {
     headers["x-api-key"] = apiKey;
     headers["anthropic-version"] = "2023-06-01";
-    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\\n\\n");
+    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
     payload = { model, max_tokens: 1200, messages: messages.filter((m) => m.role !== "system"), ...(system ? { system } : {}) };
   } else {
     headers.Authorization = `Bearer ${apiKey}`;
