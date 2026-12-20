@@ -78,6 +78,10 @@
   }
 
   async function sendChat() {
+    if (selectedProviderId && !externalProviderConsent) {
+      error = "Confirme d'abord le partage du contexte avec le fournisseur externe.";
+      return;
+    }
     const content = chatInput.trim();
     if (!content || sending) return;
     chatMessages = [...chatMessages, { role: 'user', content }];
