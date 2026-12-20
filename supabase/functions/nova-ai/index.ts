@@ -290,7 +290,7 @@ Deno.serve(async (req: Request) => {
       const providerId = typeof body.provider_id === "string" ? body.provider_id : "";
       if (providerId) {
         const { data: provider, error: providerError } = await vault.from("nova_ai_providers")
-          .select("id,provider_key,model,base_url,api_key_ciphertext,enabled")
+          .select("id,provider_key,display_name,model,base_url,api_key_ciphertext,enabled")
           .eq("id", providerId).maybeSingle();
         if (providerError) throw providerError;
         if (!provider || !provider.enabled) return json({ error: "Connexion IA introuvable ou désactivée." }, 404);
