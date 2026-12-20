@@ -15,6 +15,95 @@ function cleanText(value: unknown, max: number): string {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
 }
 
+type ProviderKey = "openai" | "anthropic" | "mistral" | "xai" | "custom";
+
+function bytesToBase64(bytes: Uint8Array) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+function base64ToBytes(value: string) {
+  return Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+}
+async function credentialCryptoKey() {
+  const secret = Deno.env.get("NOVA_AI_CREDENTIALS_ENCRYPTION_KEY");
+  if (!secret || secret.length < 32) throw new Error("NOVA_AI_CREDENTIALS_ENCRYPTION_KEY doit contenir au moins 32 caractères.");
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+  return await crypto.subtle.importKey("raw", digest, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+}
+async function encryptCredential(value: string) {
+  const key = await credentialCryptoKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, new TextEncoder().encode(value));
+  return `v1.${bytesToBase64(iv)}.${bytesToBase64(new Uint8Array(encrypted))}`;
+}
+async function decryptCredential(value: string) {
+  const [version, ivText, cipherText] = value.split(".");
+  if (version !== "v1" || !ivText || !cipherText) throw new Error("Format de clé fournisseur inconnu.");
+  const key = await credentialCryptoKey();
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: base64ToBytes(ivText) }, key, base64ToBytes(cipherText));
+  return new TextDecoder().decode(plain);
+}
+function providerEndpoint(provider: ProviderKey, baseUrl: string) {
+  const defaults: Record<ProviderKey, string> = {
+    openai: "https://api.openai.com/v1",
+    anthropic: "https://api.anthropic.com",
+    mistral: "https://api.mistral.ai/openai/v1",
+    xai: "https://api.x.ai/v1",
+    custom: baseUrl,
+  };
+  const root = (provider === "custom" ? baseUrl : defaults[provider]).replace(/\/$/, "");
+  const url = new URL(root);
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const octets = host.split(".").map(Number);
+  const isIpv4 = octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+  const privateIpv4 = isIpv4 && (
+    octets[0] === 0 || octets[0] === 10 || octets[0] === 127 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+    (octets[0] === 192 && octets[1] === 168) ||
+    (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) ||
+    octets[0] >= 224
+  );
+  const privateIpv6 = host === "::1" || host === "::" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:");
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash ||
+      (url.port && url.port !== "443") || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") || host === "metadata.google.internal" ||
+      privateIpv4 || privateIpv6) {
+    throw new Error("L'URL du fournisseur doit être une adresse HTTPS publique valide (port 443 uniquement).");
+  }
+  if (provider === "custom" && !root.endsWith("/v1")) throw new Error("Pour un fournisseur personnalisé, indique l'URL de base HTTPS qui se termine par /v1.");
+  return provider === "anthropic" ? `${root}/v1/messages` : `${root}/chat/completions`;
+}
+async function callExternalProvider(provider: ProviderKey, model: string, apiKey: string, baseUrl: string, messages: Array<{role:string;content:string}>) {
+  const endpoint = providerEndpoint(provider, baseUrl);
+  const headers: Record<string,string> = { "Content-Type": "application/json" };
+  let payload: Record<string,unknown>;
+  if (provider === "anthropic") {
+    headers["x-api-key"] = apiKey;
+    headers["anthropic-version"] = "2023-06-01";
+    const system = messages.filter((m) => m.role === "system").map((m) => m.content).join("\n\n");
+    payload = { model, max_tokens: 1200, messages: messages.filter((m) => m.role !== "system"), ...(system ? { system } : {}) };
+  } else {
+    headers.Authorization = `Bearer ${apiKey}`;
+    payload = { model, messages, temperature: 0.7, max_tokens: 1200, stream: false };
+  }
+  const response = await fetch(endpoint, { method: "POST", headers, body: JSON.stringify(payload), signal: AbortSignal.timeout(55000) });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    console.error("NOVA external provider error", provider, response.status, JSON.stringify(result).slice(0, 800));
+    if (response.status === 401 || response.status === 403) throw new Error("Clé API invalide ou accès refusé par le fournisseur.");
+    if (response.status === 429) throw new Error("Limite temporaire du fournisseur atteinte.");
+    throw new Error(`Le fournisseur ${provider} a répondu avec HTTP ${response.status}.`);
+  }
+  const content = provider === "anthropic"
+    ? (Array.isArray(result?.content) ? result.content.map((part: {type?:string;text?:string}) => part?.type === "text" ? part.text || "" : "").join("") : "")
+    : result?.choices?.[0]?.message?.content;
+  const answer = typeof content === "string" ? content : Array.isArray(content) ? content.map((part: {text?:string}) => part?.text || "").join("") : "";
+  if (!answer.trim()) throw new Error("Le fournisseur n'a renvoyé aucune réponse exploitable.");
+  return { answer: answer.trim(), model };
+}
+
 async function answerWithQwen(messages: Array<{role: string; content: string}>) {
   // This URL points to NOVA's own OpenAI-compatible runtime (for example vLLM),
   // not to a hosted model marketplace. The runtime downloads/loads open weights.
@@ -86,6 +175,9 @@ Deno.serve(async (req: Request) => {
     if (roleError || !["owner", "admin"].includes(role)) {
       return json({ error: "Accès réservé aux administrateurs NOVA." }, 403);
     }
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!serviceKey) return json({ error: "Clé de service Supabase absente côté serveur." }, 500);
+    const vault = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false, autoRefreshToken: false } });
 
     const body = await req.json().catch(() => ({}));
     const action = typeof body.action === "string" ? body.action : "";
@@ -112,8 +204,59 @@ Deno.serve(async (req: Request) => {
       return json({ memory_entries: memory.count ?? 0, models: models.count ?? 0, events: events.count ?? 0, role });
     }
 
-    if (action === "chat") {
-      const message = cleanText(body.message, 5000);
+    if (action === "provider_list") {
+      const { data, error } = await vault.from("nova_ai_providers")
+        .select("id,provider_key,display_name,model,base_url,enabled,created_at,updated_at")
+        .order("created_at", { ascending: false });
+      if (error) throw error;
+      return json({ providers: data ?? [] });
+    }
+
+    if (action === "provider_save") {
+      const id = typeof body.id === "string" ? body.id : null;
+      const provider = String(body.provider_key || "") as ProviderKey;
+      const allowed: ProviderKey[] = ["openai","anthropic","mistral","xai","custom"];
+      const displayName = cleanText(body.display_name, 80);
+      const model = cleanText(body.model, 120);
+      const apiKey = typeof body.api_key === "string" ? body.api_key.trim() : "";
+      const baseUrl = typeof body.base_url === "string" ? body.base_url.trim() : "";
+      if (!allowed.includes(provider) || !displayName || !model || displayName.length < 2) return json({ error: "Fournisseur, nom ou modèle invalide." }, 400);
+      if (provider === "custom") {
+        try { providerEndpoint(provider, baseUrl); } catch (e) { return json({ error: e instanceof Error ? e.message : "URL invalide." }, 400); }
+      }
+      if (!id && (!apiKey || apiKey.length > 512)) return json({ error: "Une clé API est nécessaire pour créer cette connexion." }, 400);
+      if (apiKey && (apiKey.length > 512 || /[\r\n]/.test(apiKey))) return json({ error: "Format de clé API invalide." }, 400);
+      let encrypted = "";
+      if (apiKey) encrypted = await encryptCredential(apiKey);
+      const record: Record<string,unknown> = {
+        provider_key: provider, display_name: displayName, model,
+        base_url: provider === "custom" ? baseUrl : null,
+        updated_at: new Date().toISOString(),
+      };
+      if (encrypted) record.api_key_ciphertext = encrypted;
+      if (!id) record.created_by = userData.user.id;
+      const query = id
+        ? vault.from("nova_ai_providers").update(record).eq("id", id)
+        : vault.from("nova_ai_providers").insert(record);
+      const { data, error } = await query.select("id,provider_key,display_name,model,base_url,enabled,created_at,updated_at").single();
+      if (error) throw error;
+      await recordEvent("provider.save", { id: data.id, provider: data.provider_key, model: data.model });
+      return json({ provider: data });
+    }
+
+    if (action === "provider_delete") {
+      const id = cleanText(body.id, 80);
+      if (!id) return json({ error: "Identifiant de connexion manquant." }, 400);
+      const { error } = await vault.from("nova_ai_providers").delete().eq("id", id);
+      if (error) throw error;
+      await recordEvent("provider.delete", { id });
+      return json({ deleted: true });
+    }
+
+    if (action === "provider_test" || action === "chat") {
+      const message = action === "provider_test"
+        ? "Réponds uniquement : connexion NOVA réussie."
+        : cleanText(body.message, 5000);
       if (!message) return json({ error: "Écris un message avant d'envoyer." }, 400);
       if (typeof body.message === "string" && body.message.length > 5000) return json({ error: "Message trop long (5 000 caractères maximum)." }, 400);
 
@@ -153,11 +296,29 @@ Deno.serve(async (req: Request) => {
         memoryContext ? `CONNAISSANCES NOVA (mémoire Supabase) :\n${memoryContext}` : "Aucune connaissance pertinente n'a été retrouvée dans la mémoire NOVA.",
       ].join("\n\n");
 
-      const result = await answerWithQwen([
+      const messages = [
         { role: "system", content: systemPrompt },
         ...history,
         { role: "user", content: message },
-      ]);
+      ];
+      let result: { answer: string; model: string };
+      const providerId = typeof body.provider_id === "string" ? body.provider_id : "";
+      if (providerId) {
+        const { data: provider, error: providerError } = await vault.from("nova_ai_providers")
+          .select("id,provider_key,display_name,model,base_url,api_key_ciphertext,enabled")
+          .eq("id", providerId).maybeSingle();
+        if (providerError) throw providerError;
+        if (!provider || !provider.enabled) return json({ error: "Connexion IA introuvable ou désactivée." }, 404);
+        const apiKey = await decryptCredential(provider.api_key_ciphertext);
+        result = await callExternalProvider(provider.provider_key as ProviderKey, provider.model, apiKey, provider.base_url || "", messages);
+        result.model = `${provider.display_name} · ${result.model}`;
+      } else {
+        result = await answerWithQwen(messages);
+      }
+      if (action === "provider_test") {
+        await recordEvent("provider.test", { model: result.model });
+        return json({ ok: true, answer: result.answer, model: result.model });
+      }
       await recordEvent("chat.completed", { model: result.model, memories_used: memories?.length ?? 0 });
       return json({ answer: result.answer, model: result.model, memories_used: memories?.length ?? 0 });
     }
@@ -332,9 +493,12 @@ Deno.serve(async (req: Request) => {
     if (message.includes("NOVA_AI_RUNTIME_URL or NOVA_AI_RUNTIME_TOKEN is not configured")) {
       return json({ error: "Le moteur open-weight privé NOVA n'est pas encore déployé/configuré." }, 503);
     }
+    if (message.includes("NOVA_AI_CREDENTIALS_ENCRYPTION_KEY")) {
+      return json({ error: "Configure d'abord le secret NOVA_AI_CREDENTIALS_ENCRYPTION_KEY dans les secrets de la fonction Supabase." }, 503);
+    }
     if (message.includes("aborted") || message.includes("Timeout")) {
       return json({ error: "Le service Qwen met trop de temps à répondre. Réessaie." }, 504);
     }
-    return json({ error: message.startsWith("La clé") || message.startsWith("Limite") || message.startsWith("Le service") || message.startsWith("Qwen") ? message : "Erreur interne NOVA AI. Consulte les journaux Supabase." }, 500);
+    return json({ error: message.startsWith("La clé") || message.startsWith("Clé API") || message.startsWith("Limite") || message.startsWith("Le fournisseur") || message.startsWith("Le service") || message.startsWith("Qwen") ? message : "Erreur interne NOVA AI. Consulte les journaux Supabase." }, 500);
   }
 });
