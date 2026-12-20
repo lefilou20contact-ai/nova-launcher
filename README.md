@@ -115,3 +115,8 @@ Le réglage **Steam Input** est propre à chaque jeu et lance le jeu avec `steam
 ## NOVA AI hybride open-weight
 
 L'architecture cible utilise Qwen3-4B en poids ouverts sur un runtime privé, avec Supabase pour les comptes, rôles, mémoire, règles, événements et tâches de fine-tuning LoRA. Le PC local ne porte pas les poids du modèle. Voir [docs/NOVA_AI_HYBRID_OPEN_WEIGHT.md](docs/NOVA_AI_HYBRID_OPEN_WEIGHT.md). Le runtime GPU et le worker de fine-tuning ne sont pas encore déployés ; aucun service payant n'a été activé.
+
+
+### Fournisseurs IA externes
+
+NOVA Admin peut enregistrer des connexions API OpenAI, Anthropic Claude, Mistral, xAI Grok et des API personnalisées compatibles OpenAI Chat Completions. Les clés API sont chiffrées côté serveur et ne sont jamais intégrées au frontend. Voir [la documentation de l'architecture et des connexions IA](docs/NOVA_AI_HYBRID_OPEN_WEIGHT.md). Les abonnements aux applications grand public ne remplacent pas les accès API développeur.
