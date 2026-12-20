@@ -54,8 +54,23 @@ function providerEndpoint(provider: ProviderKey, baseUrl: string) {
   };
   const root = (provider === "custom" ? baseUrl : defaults[provider]).replace(/\/$/, "");
   const url = new URL(root);
-  if (url.protocol !== "https:" || !url.hostname || ["localhost", "127.0.0.1", "::1", "0.0.0.0"].includes(url.hostname.toLowerCase())) {
-    throw new Error("L'URL du fournisseur doit être une adresse HTTPS publique valide.");
+  const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+  const octets = host.split(".").map(Number);
+  const isIpv4 = octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
+  const privateIpv4 = isIpv4 && (
+    octets[0] === 0 || octets[0] === 10 || octets[0] === 127 ||
+    (octets[0] === 169 && octets[1] === 254) ||
+    (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+    (octets[0] === 192 && octets[1] === 168) ||
+    (octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127) ||
+    octets[0] >= 224
+  );
+  const privateIpv6 = host === "::1" || host === "::" || host.startsWith("fc") || host.startsWith("fd") || host.startsWith("fe80:");
+  if (url.protocol !== "https:" || !url.hostname || url.username || url.password || url.search || url.hash ||
+      (url.port && url.port !== "443") || host === "localhost" || host.endsWith(".localhost") ||
+      host.endsWith(".local") || host.endsWith(".internal") || host === "metadata.google.internal" ||
+      privateIpv4 || privateIpv6) {
+    throw new Error("L'URL du fournisseur doit être une adresse HTTPS publique valide (port 443 uniquement).");
   }
   if (provider === "custom" && !root.endsWith("/v1")) throw new Error("Pour un fournisseur personnalisé, indique l'URL de base HTTPS qui se termine par /v1.");
   return provider === "anthropic" ? `${root}/v1/messages` : `${root}/chat/completions`;
