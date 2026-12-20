@@ -85,6 +85,25 @@ jobs:
 
 
   # ---------------------------------------------------------------------------
+  # NOVA AI Edge Function : vérification TypeScript/Deno du routeur multi-modèles.
+  # ---------------------------------------------------------------------------
+  nova-ai-edge:
+    name: NOVA AI (Supabase Edge Function)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Récupérer le dépôt
+        uses: actions/checkout@v7
+
+      - name: Installer Deno
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Vérifier la fonction Edge NOVA AI
+        run: deno check --no-lock supabase/functions/nova-ai/index.ts
+
+  # ---------------------------------------------------------------------------
   # NOVA AI Beta : contrôle syntaxique du service Python local.
   # ---------------------------------------------------------------------------
   python-ai:
