@@ -36,6 +36,7 @@
   let trainingJobs: TrainingJob[] = [];
   let providers: Provider[] = [];
   let selectedProviderId = '';
+  let externalProviderConsent = false;
   let providerKey = 'openai';
   let providerName = 'OpenAI';
   let providerModel = 'gpt-4.1-mini';
@@ -230,11 +231,11 @@
 
   <section class="ai-section">
     <h4>Connexions aux fournisseurs IA</h4>
-    <p class="ai-muted">Ajoute tes propres accès API. Les clés sont chiffrées dans la fonction serveur et ne sont jamais renvoyées à l'interface. NOVA natif (Qwen) reste disponible sans fournisseur externe.</p>
+    <p class="ai-muted">Ajoute tes propres accès API. Les clés sont chiffrées dans la fonction serveur et ne sont jamais renvoyées à l'interface. NOVA natif (Qwen) reste disponible sans fournisseur externe. Avant toute connexion payante, fais vérifier la facturation et les plafonds par l'adulte responsable du compte.</p>
     <label>Fournisseur<select bind:value={providerKey} onchange={() => {
       const defaults: Record<string, {name:string;model:string}> = {
         openai:{name:'OpenAI',model:'gpt-4.1-mini'}, anthropic:{name:'Claude',model:'claude-sonnet-4-5'},
-        mistral:{name:'Mistral',model:'mistral-small-latest'}, xai:{name:'Grok',model:'grok-4.1'},
+        mistral:{name:'Mistral',model:'mistral-small-latest'}, xai:{name:'Grok',model:'grok-4.7'},
         custom:{name:'Autre IA compatible',model:'model-name'}
       };
       providerName = defaults[providerKey]?.name ?? 'Mon IA';
@@ -265,10 +266,13 @@
     <div class="chat-title"><div><h4>Conversation avec NOVA AI</h4><p class="ai-muted">Choisis le moteur qui répondra. La mémoire et les règles NOVA restent centralisées dans Supabase.</p></div>
       <button class="secondary-button" disabled={sending || chatMessages.length === 0} onclick={() => { chatMessages = []; chatStatus = ''; }}>Effacer</button>
     </div>
-    <label>Moteur de conversation<select bind:value={selectedProviderId}>
+    <label>Moteur de conversation<select bind:value={selectedProviderId} onchange={() => { externalProviderConsent = false; }}>
       <option value="">NOVA natif · Qwen3 (runtime privé)</option>
       {#each providers as provider (provider.id)}<option value={provider.id}>{provider.display_name} · {provider.model}</option>{/each}
     </select></label>
+    {#if selectedProviderId}
+      <label class="external-consent"><input type="checkbox" bind:checked={externalProviderConsent} /> Je comprends que mon message, l'historique récent et le contexte mémoire NOVA seront transmis au fournisseur externe sélectionné.</label>
+    {/if}
     <div class="chat-history" aria-live="polite">
       {#each chatMessages as item, index}
         <article class:chat-user={item.role === 'user'} class:chat-assistant={item.role === 'assistant'}><strong>{item.role === 'user' ? 'Toi' : 'NOVA AI'}</strong><p>{item.content}</p></article>
@@ -279,7 +283,7 @@
     </div>
     <form class="chat-compose" onsubmit={(event) => { event.preventDefault(); void sendChat(); }}>
       <textarea bind:value={chatInput} maxlength="5000" rows="2" placeholder="Écris à NOVA AI…" disabled={sending}></textarea>
-      <button class="primary-button" type="submit" disabled={sending || !chatInput.trim()}>{sending ? 'Envoi…' : 'Envoyer'}</button>
+      <button class="primary-button" type="submit" disabled={sending || !chatInput.trim() || (Boolean(selectedProviderId) && !externalProviderConsent)}>{sending ? 'Envoi…' : 'Envoyer'}</button>
     </form>
     {#if chatStatus}<p class="ai-muted">{chatStatus}</p>{/if}
   </section>
@@ -357,5 +361,5 @@
 </section>
 
 <style>
-.ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-error{padding:12px;border-radius:9px;background:#451a1a;color:#fecaca;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-section{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-section h4{margin:0}.ai-section label{display:grid;gap:6px;font-size:.82rem;font-weight:600}.ai-section input,.ai-section select,.ai-section textarea{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-section textarea{min-height:90px;resize:vertical}.ai-section .policy-editor{min-height:180px;font-family:monospace;font-size:.8rem}.memory-list,.model-list{display:grid;gap:8px;margin-top:8px}.memory-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--border,#263244);border-radius:9px}.memory-row p{margin:5px 0;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere}.memory-row small,.event-row small{display:block;color:var(--muted,#94a3b8);font-size:.72rem;overflow-wrap:anywhere}.danger-button{border:1px solid #7f1d1d;color:#fecaca;background:transparent;padding:8px;border-radius:8px}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.event-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border,#263244)}.chat-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.provider-actions{display:flex;gap:6px;flex-wrap:wrap}.chat-title p{margin:4px 0}.chat-history{display:grid;gap:8px;max-height:420px;overflow:auto;padding:10px;border:1px solid var(--border,#263244);border-radius:10px}.chat-history article{padding:10px;border-radius:9px;max-width:92%;background:var(--input,#0b1220)}.chat-history article.chat-user{justify-self:end;background:var(--surface-2,#1e293b)}.chat-history article strong{font-size:.78rem}.chat-history article p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem}.chat-empty{margin:4px}.chat-compose{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}.chat-compose textarea{min-height:54px;max-height:140px}.chat-compose button{min-height:42px}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}.memory-row{flex-direction:column}.chat-compose{grid-template-columns:1fr}.chat-title{align-items:center}}
+.ai-panel{display:grid;gap:14px}.ai-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}.ai-head h3{margin:5px 0}.ai-head p,.ai-muted{color:var(--muted,#94a3b8);font-size:.82rem;line-height:1.5}.ai-status{display:flex;align-items:center;gap:9px}.ai-status small{color:var(--muted,#94a3b8);margin-left:auto}.status-dot{width:9px;height:9px;border-radius:50%;background:#22c55e}.ai-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.ai-stats article{padding:12px;border:1px solid var(--border,#263244);border-radius:10px}.ai-stats small{display:block;color:var(--muted,#94a3b8);font-size:.75rem}.ai-stats strong{display:block;margin-top:5px;font-size:1.2rem}.ai-offline,.ai-error{padding:12px;border-radius:9px;background:#451a1a;color:#fecaca;font-size:.84rem}.ai-offline p{margin:5px 0 0}.ai-section{display:grid;gap:9px;padding-top:14px;border-top:1px solid var(--border,#263244)}.ai-section h4{margin:0}.ai-section label{display:grid;gap:6px;font-size:.82rem;font-weight:600}.ai-section input,.ai-section select,.ai-section textarea{width:100%;padding:10px;border:1px solid var(--border,#334155);border-radius:8px;background:var(--input,#0b1220);color:inherit;font:inherit}.ai-section textarea{min-height:90px;resize:vertical}.ai-section .policy-editor{min-height:180px;font-family:monospace;font-size:.8rem}.memory-list,.model-list{display:grid;gap:8px;margin-top:8px}.memory-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:10px;border:1px solid var(--border,#263244);border-radius:9px}.memory-row p{margin:5px 0;font-size:.85rem;white-space:pre-wrap;overflow-wrap:anywhere}.memory-row small,.event-row small{display:block;color:var(--muted,#94a3b8);font-size:.72rem;overflow-wrap:anywhere}.danger-button{border:1px solid #7f1d1d;color:#fecaca;background:transparent;padding:8px;border-radius:8px}.ai-success{padding:10px;border-radius:8px;background:#123524;color:#bbf7d0;font-size:.82rem}.event-row{display:flex;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border,#263244)}.chat-title{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}.provider-actions{display:flex;gap:6px;flex-wrap:wrap}.external-consent{display:flex!important;grid-template-columns:auto 1fr;align-items:flex-start;gap:8px!important;font-weight:400!important}.external-consent input{width:auto!important;margin-top:3px}.chat-title p{margin:4px 0}.chat-history{display:grid;gap:8px;max-height:420px;overflow:auto;padding:10px;border:1px solid var(--border,#263244);border-radius:10px}.chat-history article{padding:10px;border-radius:9px;max-width:92%;background:var(--input,#0b1220)}.chat-history article.chat-user{justify-self:end;background:var(--surface-2,#1e293b)}.chat-history article strong{font-size:.78rem}.chat-history article p{margin:5px 0 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem}.chat-empty{margin:4px}.chat-compose{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:end}.chat-compose textarea{min-height:54px;max-height:140px}.chat-compose button{min-height:42px}@media(max-width:600px){.ai-head{flex-direction:column;align-items:stretch}.ai-stats{grid-template-columns:1fr}.memory-row{flex-direction:column}.chat-compose{grid-template-columns:1fr}.chat-title{align-items:center}}
 </style>
