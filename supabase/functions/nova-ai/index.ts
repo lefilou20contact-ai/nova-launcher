@@ -54,7 +54,7 @@ function providerEndpoint(provider: ProviderKey, baseUrl: string) {
   };
   const root = (provider === "custom" ? baseUrl : defaults[provider]).replace(/\/$/, "");
   const url = new URL(root);
-  const host = url.hostname.toLowerCase().replace(/^\\[|\\]$/g, "");
+  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
   const octets = host.split(".").map(Number);
   const isIpv4 = octets.length === 4 && octets.every((n) => Number.isInteger(n) && n >= 0 && n <= 255);
   const privateIpv4 = isIpv4 && (
@@ -225,7 +225,7 @@ Deno.serve(async (req: Request) => {
         try { providerEndpoint(provider, baseUrl); } catch (e) { return json({ error: e instanceof Error ? e.message : "URL invalide." }, 400); }
       }
       if (!id && (!apiKey || apiKey.length > 512)) return json({ error: "Une clé API est nécessaire pour créer cette connexion." }, 400);
-      if (apiKey && (apiKey.length > 512 || /[\\r\\n]/.test(apiKey))) return json({ error: "Format de clé API invalide." }, 400);
+      if (apiKey && (apiKey.length > 512 || /[\r\n]/.test(apiKey))) return json({ error: "Format de clé API invalide." }, 400);
       let encrypted = "";
       if (apiKey) encrypted = await encryptCredential(apiKey);
       const record: Record<string,unknown> = {
